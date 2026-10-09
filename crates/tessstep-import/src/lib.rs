@@ -33,6 +33,7 @@ mod brep;
 mod discovery;
 mod pcurve;
 mod planar;
+mod repair;
 mod schema;
 mod style;
 mod tessellated;
@@ -48,6 +49,7 @@ pub use discovery::{
     discover_tessellations, select_representations,
 };
 pub use planar::import_planar_solid;
+pub use repair::{RepairOptions, RepairReport};
 pub use schema::{DeclaredSchema, Protocol, declared_schema};
 pub use style::{ImportedAppearance, StyleCounts, StyleOptions, import_appearance};
 pub use tessellated::{
@@ -113,6 +115,9 @@ pub struct ImportOptions {
     /// Reject common exporter deviations that the default accepts without changing
     /// geometry: `$` instead of `*` in derived ORIENTED_EDGE endpoint slots.
     pub strict: bool,
+    /// Opt-in topology repair of solid B-reps (sewing and orientation); off by
+    /// default, so topology defects are rejected. See [`RepairOptions`].
+    pub repair: RepairOptions,
 }
 impl Default for ImportOptions {
     fn default() -> Self {
@@ -120,6 +125,7 @@ impl Default for ImportOptions {
             max_work: 5_000_000,
             max_records: 100_000,
             strict: false,
+            repair: RepairOptions::default(),
         }
     }
 }
@@ -140,6 +146,7 @@ impl ImportOptions {
                 .max(entities.saturating_mul(Self::WORK_PER_ENTITY)),
             max_records: defaults.max_records.max(entities),
             strict: defaults.strict,
+            repair: defaults.repair,
         }
     }
 }
@@ -150,8 +157,14 @@ pub struct ImportedSolid {
     faces: Vec<EntityId>,
     root: EntityId,
     adaptations: Adaptations,
+    repairs: RepairReport,
 }
 impl ImportedSolid {
+    /// Topology repairs applied by the opt-in repair stage ([`ImportOptions::repair`]);
+    /// all zero without it.
+    pub fn repairs(&self) -> RepairReport {
+        self.repairs
+    }
     /// Representation adaptations applied by the importer; all zero for planar profiles.
     pub fn adaptations(&self) -> Adaptations {
         self.adaptations
@@ -223,8 +236,9 @@ fn tessellation_limit(e: &tessstep_tessellate::TessellationErrorKind) -> bool {
 /// (including ADVANCED_FACE), explicit FACE_OUTER_BOUND and POLY_LOOP boundaries.
 /// Only this root's reference closure is structurally checked against the bundled
 /// original reduced profile. Unrelated records and FILE_SCHEMA are not validated.
-/// Shared points/edges are identified by STEP point IDs, never by proximity.
-/// No unit inference, assembly placement, repair, curved edges or surfaces is performed.
+/// Shared points/edges are identified by STEP point IDs, never by proximity, unless
+/// the opt-in [`ImportOptions::repair`] sews them (counted in [`ImportedSolid::repairs`]).
+/// No unit inference, assembly placement, curved edges or surfaces is performed.
 pub fn import_faceted_solid(
     document: &Document,
     root: EntityId,
@@ -445,32 +459,24 @@ fn import_solid(
         closed: true,
     });
     c.raw.solids.push(Solid::new(ShellId(0)));
-    let brep = c
-        .raw
-        .validate(
-            tolerance,
-            ValidationLimits {
-                max_records: options.max_records,
-                max_work: options.max_work,
-            },
-        )
-        .map_err(|e| Error {
-            kind: if e.defect == Defect::ResourceLimit {
-                ErrorKind::ResourceLimit
-            } else {
-                ErrorKind::InvalidGeometry
-            },
-            stage: Stage::Topology,
-            entity: Some(root),
-            source: document.entities().get(root).map(|e| e.source),
-            message: e.to_string(),
-        })?
-        .normalize();
+    let mut edges = vec![None; c.raw.edges.len()];
+    for (&entity, &(edge, _)) in &c.edge_entities {
+        edges[edge.0] = Some(entity);
+    }
+    let mut locator = repair::Locator {
+        document,
+        root,
+        edges,
+    };
+    let (raw, report, tolerance) =
+        repair::sew_raw(std::mem::take(&mut c.raw), tolerance, options, &mut locator)?;
+    let (brep, repairs) = repair::finish(raw, tolerance, options, report, &locator)?;
     Ok(ImportedSolid {
         brep,
         faces,
         root,
         adaptations: Adaptations::default(),
+        repairs,
     })
 }
 struct Context<'d, 'a> {
