@@ -25,7 +25,9 @@ adapter supplies checked matrices and bounded definition-DAG expansion, and Mile
 binds them to imported meshes: `tessstep_import::link_assembly` builds a scene whose
 assets are supplied shape meshes (asset ID = root entity ID), whose definition nodes
 carry occurrence placements and whose asset leaves are identity children of the
-definition holding the root; `import_assembly` imports every selected root first. See
+definition holding the root; `import_assembly` imports every selected root first,
+through an [import session](STEP_IMPORT.md#document-import-sessions) that discovers
+once and decodes each profile's selected roots together. See
 [PRODUCT_MODEL.md](PRODUCT_MODEL.md#linking-imported-shapes-milestone-21).
 
 `instances()` returns immutable source records, world transforms, depth (roots are
