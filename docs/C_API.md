@@ -372,6 +372,11 @@ product, 56-byte root, 48-byte exclusion and 96-byte style info records on suppo
 64-bit targets. Existing ABI-1 records, symbols and statuses keep their contract.
 Curved B-rep import of a single root remains Rust-only (curved-import follow-up).
 
+Surface-model import (`discover_surface_models`, `import_surface_model`, Milestone 22.6)
+is Rust-only; exposing it in C/C++ is a follow-up to Milestone 22.10. The Rust result is
+a value per shell: the shell entity, its declared closure, its face entities, its open
+boundary edge count and one owned mesh ([curved import](CURVED_IMPORT.md#surface-models)).
+
 ## Errors and panic containment
 
 C operations return stable typed status codes and explicit diagnostic access.
