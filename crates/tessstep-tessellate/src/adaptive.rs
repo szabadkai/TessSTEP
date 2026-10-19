@@ -229,6 +229,12 @@ struct FaceMemory {
     jets: BTreeMap<[u64; 2], Evaluation<ModelSpace>>,
     passed: BTreeSet<[[u64; 2]; 3]>,
     closure: bool,
+    /// Whether the polar caps may pull their rings toward the pole lines rather than
+    /// fall back to the plain triangulation (see `face_mesh`).
+    pull: bool,
+    /// Whether the last refinement fell back to the plain triangulation because its
+    /// capped polygon was invalid.
+    fell_back: bool,
     crossings: usize,
 }
 /// Boundary passes in which one face may refine chords that its resolution check
@@ -578,6 +584,18 @@ fn run(
                     .filter(|_| face_edges(brep, *face).all(unchanged))
             })
             .collect();
+        // Requests that the boundary already samples change nothing: a pass with the
+        // previous pass's samples repeats it, and its faces would request the same
+        // samples until the passes run out (a fold of a plain triangulation asking for
+        // a pole sample it has). A face among them whose polar caps fell back is
+        // meshed again with its rings pulled toward the poles instead.
+        if parameters == previous {
+            for (face, reused) in faces.iter().zip(&reused) {
+                if let Some(m) = memory.get_mut(face).filter(|_| reused.is_none()) {
+                    m.pull |= m.fell_back;
+                }
+            }
+        }
         // Parallel passes mesh every other face first, each against the budgets left
         // now; the charges are applied in face order below.
         let mut jobs: BTreeMap<FaceId, Job> = BTreeMap::new();
@@ -651,8 +669,21 @@ fn run(
             }
         }
         if requests.is_empty() {
-            return assemble(brep, completed, options, &mut work)
-                .map_err(|(face, k)| fail(&mut work, face, k));
+            match assemble(brep, &completed, options, &mut work) {
+                // A plain triangulation that replaced invalid polar caps can fold its
+                // fans so that it repeats a triangle; that face is meshed again in
+                // the next pass with its rings pulled toward the poles instead.
+                Err((Some(face), Failure::Mesh(tessstep_mesh::Error::DuplicateTriangle)))
+                    if pass < options.max_boundary_passes
+                        && memory.get(&face).is_some_and(|m| m.fell_back && !m.pull) =>
+                {
+                    if let Some(m) = memory.get_mut(&face) {
+                        m.pull = true;
+                    }
+                    completed.retain(|(f, _)| *f != face);
+                }
+                result => return result.map_err(|(face, k)| fail(&mut work, face, k)),
+            }
         }
         if pass == options.max_boundary_passes {
             work.exhausted = budget("max_boundary_passes", options.max_boundary_passes);
@@ -783,13 +814,13 @@ pub fn tessellate_solid(
 /// or a neighbour's).
 fn assemble(
     brep: &NormalizedBrep,
-    faces: Vec<(FaceId, FaceMesh)>,
+    faces: &[(FaceId, FaceMesh)],
     options: TessellationOptions,
     work: &mut Work,
 ) -> Result<Mesh, (Option<FaceId>, Failure)> {
     let mut data = MeshData::default();
     let mut ids = BTreeMap::<Source, u32>::new();
-    for (face, mesh) in &faces {
+    for (face, mesh) in faces {
         work.charge(mesh.vertices.len() + mesh.triangles.len())
             .map_err(|k| (None, k))?;
         let mut local = Vec::with_capacity(mesh.vertices.len());
@@ -850,7 +881,11 @@ enum Outcome {
 }
 mod pole;
 /// Mesh one face for the current boundary pass. A face whose refinement runs out of
-/// rounds is refined again with split closure (see `refine_face`), and keeps it in
+/// rounds is refined again with split closure (see `refine_face`). If its polar caps
+/// fell back to the plain triangulation and it runs out of rounds again or exhausts
+/// its vertex or triangle budget, it is refined once more with the rings pulled
+/// toward their pole lines (see `pole::caps`; `run` does the same for a face whose
+/// fallback repeats a triangle or keeps requesting samples it has). It keeps both in
 /// later passes; faces that converge are meshed exactly as before.
 fn face_mesh(
     shared: &SharedEdges<'_>,
@@ -860,18 +895,26 @@ fn face_mesh(
     memory: &mut FaceMemory,
     work: &mut Work,
 ) -> Result<Outcome, Failure> {
-    if !memory.closure {
-        match refine_face(shared, face, tolerance, options, memory, work, false) {
-            Err(Failure::UnresolvedTolerance)
-                if work.exhausted == budget("max_rounds", options.max_rounds) =>
-            {
-                memory.closure = true;
-                work.exhausted = None;
-            }
-            other => return other,
+    loop {
+        let closure = memory.closure;
+        let result = refine_face(shared, face, tolerance, options, memory, work, closure);
+        let out_of_rounds = matches!(result, Err(Failure::UnresolvedTolerance))
+            && work.exhausted == budget("max_rounds", options.max_rounds);
+        // The face's own vertex and triangle budgets, which a plain triangulation
+        // that splits toward a pole can exhaust too.
+        let out_of_room = matches!(result, Err(Failure::ResourceLimit))
+            && work.exhausted.is_some_and(|b| {
+                b.name == "planar.max_vertices" || b.name == "planar.max_triangles"
+            });
+        if out_of_rounds && !memory.closure {
+            memory.closure = true;
+        } else if (out_of_rounds || out_of_room) && memory.fell_back && !memory.pull {
+            memory.pull = true;
+        } else {
+            return result;
         }
+        work.exhausted = None;
     }
-    refine_face(shared, face, tolerance, options, memory, work, true)
 }
 /// Refinement rounds flip, test every triangle not known to pass, and split the
 /// longest edge of each failing one. Inserting a vertex on an edge also splits the
@@ -1019,33 +1062,52 @@ fn refine_face(
         .iter()
         .filter_map(|(&(a, b), &request)| Some((ray(&vertices, a, b)?, request)))
         .collect();
-    // Pole runs get explicit monotone fans; the rest is ear clipped. A ring that
-    // leaves an invalid remainder falls back to the plain triangulation.
+    // Pole runs get explicit monotone fans; the rest is ear clipped. Rings that leave
+    // an invalid remainder fall back to the plain triangulation or, once that failed,
+    // are first moved toward their pole lines (see `pole::caps`).
+    memory.fell_back = false;
     let boundary_count = vertices.len();
-    let pole::Caps {
-        mut triangles,
-        loops,
-    } = pole::caps(
-        surface,
-        face,
-        &mut vertices,
-        &boundaries,
-        sizing,
-        options.planar.max_vertices,
-        memory,
-        work,
-    )?;
-    let uv: Vec<_> = vertices.iter().map(|v| v.uv).collect();
-    match crate::planar::triangulate_uv(&uv, &loops, options.planar, metric) {
-        Ok(rest) => triangles.extend(rest),
-        Err(_) if !triangles.is_empty() => {
-            vertices.truncate(boundary_count);
-            let uv: Vec<_> = vertices.iter().map(|v| v.uv).collect();
-            triangles = crate::planar::triangulate_uv(&uv, &boundaries, options.planar, metric)
-                .map_err(|e| polygon_failure(e, &boundaries, options.planar, work))?;
+    let mut pulls = 0;
+    let mut triangles = loop {
+        let pole::Caps {
+            mut triangles,
+            loops,
+        } = pole::caps(
+            surface,
+            face,
+            &mut vertices,
+            &boundaries,
+            sizing,
+            0.5_f64.powi(pulls),
+            options.planar.max_vertices,
+            memory,
+            work,
+        )?;
+        let uv: Vec<_> = vertices.iter().map(|v| v.uv).collect();
+        match crate::planar::triangulate_uv(&uv, &loops, options.planar, metric) {
+            Ok(rest) => {
+                triangles.extend(rest);
+                break triangles;
+            }
+            Err(PlanarError::InvalidPolygon(e))
+                if !triangles.is_empty()
+                    && e.kind != tessstep_trim::ErrorKind::Limit
+                    && memory.pull
+                    && pulls < pole::PULLS =>
+            {
+                vertices.truncate(boundary_count);
+                pulls += 1;
+            }
+            Err(_) if !triangles.is_empty() => {
+                memory.fell_back = true;
+                vertices.truncate(boundary_count);
+                let uv: Vec<_> = vertices.iter().map(|v| v.uv).collect();
+                break crate::planar::triangulate_uv(&uv, &boundaries, options.planar, metric)
+                    .map_err(|e| polygon_failure(e, &boundaries, options.planar, work))?;
+            }
+            Err(e) => return Err(polygon_failure(e, &loops, options.planar, work)),
         }
-        Err(e) => return Err(polygon_failure(e, &loops, options.planar, work)),
-    }
+    };
     let resolution = shared.brep.model_tolerance();
     let mut requested = BTreeSet::new();
     let mut passed = BTreeSet::new();

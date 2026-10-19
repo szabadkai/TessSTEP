@@ -429,6 +429,12 @@ whether the importer inserted them); it does not decide whether the STEP input o
 an importer chart caused it. [VALIDATION.md](VALIDATION.md) classifies the corpus
 failures by cause. Evidence: `uv_loops::tests`, `tests/uv_loops.rs`.
 
+Every other tessellation failure at a face is located at that `ADVANCED_FACE` and
+names it by STEP entity in the message, which otherwise is the tessellator's
+diagnostic with its budget: `tessellation face #2076: UnresolvedTolerance (budget
+max_rounds 32 exhausted)` rather than the model-local `tessellation
+Some(FaceId(2)): ...` (since Milestone 23.1; `tessellation_diagnostics_name_the_step_face`).
+
 ## Opt-in topology repair
 
 Strict rejection is the default: a shell that is open, unsewn or inconsistently

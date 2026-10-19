@@ -15,8 +15,22 @@
 //! and a wedge between consecutive ring rays, so the fan is monotone by
 //! construction. The rest of the face, bounded by the ring, is ear clipped as before.
 //! Splitting a pole edge on its ray and splitting ring edges both keep the fan
-//! monotone, and flips never touch it. A ring that would leave the face or cross a
-//! loop is not built; that run keeps the plain triangulation.
+//! monotone, and flips never touch it.
+//!
+//! A ring at the offset of the boundary samples beside its run crosses a hole that
+//! passes the pole closer than they do, and the whole face then falls back to the
+//! plain triangulation. How close those samples lie depends on the tolerances: at a
+//! coarser normal angle the seam's first sample beside a pole and the hole's chords
+//! both lie farther out (Milestone 23.1). The fallback suits many faces (a cone face
+//! whose straight generators have no samples between apex and base fans best from
+//! the apex), but it can fail: a wedge that fans a pole copy to two consecutive seam
+//! samples has its longer ray along the seam, and splitting that ray at its midpoint
+//! places a vertex exactly on the nearer seam sample, so the facets beside the pair
+//! have no area and are split until the rounds run out; elsewhere the fans fold, and
+//! repeat a triangle or request a pole sample the face already has. A face whose
+//! fallback fails like that is meshed again with the rings' interior vertices pulled
+//! toward their pole lines, halving their offsets up to [`PULLS`] times until the
+//! capped polygon is valid.
 use super::{FaceMemory, Failure, Source, Vertex, Work, orient};
 use crate::metric::Sizing;
 use tessstep_topology::{FaceId, SurfaceGeometry};
@@ -68,8 +82,11 @@ pub(super) struct Caps {
     pub triangles: Vec<[u32; 3]>,
     pub loops: Vec<Vec<u32>>,
 }
-/// Caps every pole run it can. New ring vertices are appended to `vertices`; the
-/// caller discards them if the remaining polygon turns out invalid.
+/// Times the caller may halve the rings' offsets from their pole lines.
+pub(super) const PULLS: i32 = 8;
+/// Caps every pole run it can, with the rings' interior vertices at `pull` times the
+/// offset of the nearer neighbour from the pole line. New ring vertices are appended
+/// to `vertices`; the caller discards them if the remaining polygon turns out invalid.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn caps(
     surface: &SurfaceGeometry,
@@ -77,6 +94,7 @@ pub(super) fn caps(
     vertices: &mut Vec<Vertex>,
     boundaries: &[Vec<u32>],
     sizing: Sizing,
+    pull: f64,
     max_vertices: usize,
     memory: &mut FaceMemory,
     work: &mut Work,
@@ -103,7 +121,9 @@ pub(super) fn caps(
             if side.is_nan() || side <= 0. {
                 continue;
             }
-            let offset = if da.abs() <= db.abs() { da } else { db };
+            // The ring ends at the neighbours; its interior runs at the nearer one's
+            // offset, pulled toward the pole line.
+            let offset = pull * if da.abs() <= db.abs() { da } else { db };
             // Ring coordinates: the interior pole copies', strictly between the
             // neighbours' and monotone with the run.
             let along: Vec<f64> = poles[1..poles.len() - 1]

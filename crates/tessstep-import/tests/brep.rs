@@ -706,6 +706,30 @@ fn brep_budgets_record_order_and_mutation_smoke() {
     }
 }
 
+#[test]
+fn tessellation_diagnostics_name_the_step_face() {
+    // Without refinement rounds the torus cannot meet the tolerances; the diagnostic
+    // names the face by its STEP entity, not by its model-local index.
+    let solid = import(TORUS).unwrap();
+    let tolerance =
+        TessellationTolerance::new(Length::metres(1e-5).unwrap(), Angle::radians(0.1).unwrap())
+            .unwrap();
+    let options = TessellationOptions {
+        max_rounds: 0,
+        ..TessellationOptions::default()
+    };
+    let e = solid.tessellate(tolerance, options).unwrap_err();
+    let face = e.entity.unwrap();
+    assert!(solid.face_entities().contains(&face), "{e}");
+    assert_eq!(
+        e.message,
+        format!(
+            "tessellation face #{}: UnresolvedTolerance (budget max_rounds 0 exhausted)",
+            face.get()
+        )
+    );
+}
+
 fn discover(text: &str) -> Vec<SolidRoot> {
     let doc = tessstep_model::parse(text.as_bytes(), ParseLimits::default()).unwrap();
     discover_solids(&doc, ImportOptions::default()).unwrap()

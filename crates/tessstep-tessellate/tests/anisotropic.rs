@@ -1,5 +1,6 @@
 //! Milestone 22.2: curvature-anisotropic refinement, polar caps, planar cost and
-//! named tessellation budgets, on authored geometry.
+//! named tessellation budgets, on authored geometry; Milestone 23.1: polar caps at
+//! coarse normal angles.
 #[path = "../../tessstep-topology/tests/support/mod.rs"]
 mod support;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -91,28 +92,40 @@ fn verify_within(
         if face.orientation.is_reversed() {
             normal = normal.vector().scaled(-1.).unwrap().normalized().unwrap();
         }
-        // Corners at a pole (no surface normal there): the chart's first axis runs
-        // along the pole line, so such a facet is the polar wedge between the rays to
-        // its other corners.
+        // Corners at a pole (no surface normal there, or only one from rounding where a
+        // B-spline control row collapses): the chart axis along which the surface
+        // stands still there runs along the pole line, so such a facet is the polar
+        // wedge between the rays to its other corners.
+        let speeds = |k: usize| {
+            let jet = face.surface.evaluate(d.uvs[i][k]).unwrap();
+            [jet.du.norm().unwrap(), jet.dv.norm().unwrap()]
+        };
         let singular: Vec<usize> = (0..3)
             .filter(|&k| {
-                face.surface
-                    .evaluate(d.uvs[i][k])
-                    .unwrap()
-                    .normal(NumericalTolerance::default())
-                    .is_err()
+                let [su, sv] = speeds(k);
+                su.min(sv) <= 1e-9 * su.max(sv)
+                    || face
+                        .surface
+                        .evaluate(d.uvs[i][k])
+                        .unwrap()
+                        .normal(NumericalTolerance::default())
+                        .is_err()
             })
             .collect();
+        let line = singular.first().map(|&s| {
+            let [su, sv] = speeds(s);
+            usize::from(su > sv)
+        });
         for a in 0..=6 {
             for b in 0..=6 - a {
                 let w = [a as f64 / 6., b as f64 / 6., (6 - a - b) as f64 / 6.];
                 let mut uv: [f64; 2] = [0, 1].map(|k| (0..3).map(|j| w[j] * d.uvs[i][j][k]).sum());
-                if let [s] = singular.as_slice() {
+                if let ([s], Some(k)) = (singular.as_slice(), line) {
                     let rest = 1. - w[*s];
                     if rest > 0. {
-                        uv[0] = (0..3)
+                        uv[k] = (0..3)
                             .filter(|j| j != s)
-                            .map(|j| w[j] * d.uvs[i][j][0])
+                            .map(|j| w[j] * d.uvs[i][j][k])
                             .sum::<f64>()
                             / rest;
                     }
@@ -132,6 +145,10 @@ fn verify_within(
                 let Ok(surface) = jet.normal(NumericalTolerance::default()) else {
                     continue;
                 };
+                // A normal from rounding at the pole itself is noise.
+                if singular.iter().any(|&s| w[s] == 1.) {
+                    continue;
+                }
                 let angle = surface.angle_to(normal).unwrap().as_radians();
                 assert!(
                     angle <= t.normal_angle().as_radians() * slack + 1e-12,
@@ -705,6 +722,156 @@ fn fillet_bands_converge_where_splits_walk_along_them() {
         let mesh = tessellate_faces(&n, &[FaceId(0)], t, TessellationOptions::default()).unwrap();
         verify_within(&mesh, &n, t, 1.05);
         let again = tessellate_faces(&n, &[FaceId(0)], t, TessellationOptions::default()).unwrap();
+        assert_eq!(mesh.data().positions, again.data().positions);
+    }
+}
+
+/// A bicubic B-spline spheroid from pole to pole, 1 mm long and 0.38 mm across (the
+/// proportions of the Onshape export's two-pole B-spline faces): u runs from the
+/// north to the south pole over two knot spans, whose end rows collapse to the poles,
+/// and v around the axis is periodic over six control columns. The face is cut along
+/// the meridian v = 0 (the seam) and has a hole bounded by isocurves, over half the
+/// circumference and from `gap` below the north pole to `gap` above the south pole.
+fn holed_spheroid(gap: f64) -> RawBrep {
+    use tessstep_curves::spline::SplineLimits;
+    use tessstep_surfaces::{NurbsSurface, ParameterAxis};
+    let h = 0.5 * MM;
+    let rows = [
+        (0., h),
+        (0.15 * MM, h),
+        (0.3 * MM, 0.),
+        (0.15 * MM, -h),
+        (0., -h),
+    ];
+    let third = PI / 3.;
+    let mut controls = Vec::new();
+    for (radius, z) in rows {
+        for j in 0..9 {
+            let angle = (j % 6) as f64 * third;
+            controls.push(Point::new([radius * angle.cos(), radius * angle.sin(), z]).unwrap());
+        }
+    }
+    let v_knots: Vec<f64> = (0..13).map(|k| (k as f64 - 3.) * third).collect();
+    let surface = NurbsSurface::new(
+        [3, 3],
+        [&[0., 0., 0., 0., FRAC_PI_2, PI, PI, PI, PI], &v_knots],
+        [5, 9],
+        &controls,
+        &[1.; 45],
+        SplineLimits::default(),
+    )
+    .unwrap()
+    .with_periodic_axes([false, true], 1e-12)
+    .unwrap();
+    let at = |u: f64, v: f64| surface.evaluate(u, v).unwrap().position;
+    let iso = |axis, value| CurveGeometry::Nurbs(surface.isocurve(axis, value).unwrap());
+    let (north, south) = ([0., 0., h], [0., 0., -h]);
+    let (lo, hi, a, b) = (gap, PI - gap, FRAC_PI_2, 3. * FRAC_PI_2);
+    let mut r = RawBrep {
+        vertices: [
+            Point::new(north).unwrap(),
+            Point::new(south).unwrap(),
+            at(lo, a),
+            at(hi, a),
+            at(hi, b),
+            at(lo, b),
+        ]
+        .map(|position| Vertex { position })
+        .to_vec(),
+        ..Default::default()
+    };
+    r.edges = vec![
+        // The seam meridian from the north to the south pole, and the pole lines.
+        Edge {
+            vertices: [VertexId(0), VertexId(1)],
+            curve: iso(ParameterAxis::V, 0.),
+            range: [0., PI],
+        },
+        Edge {
+            vertices: [VertexId(0); 2],
+            curve: collapsed_curve(north, TAU),
+            range: [0., TAU],
+        },
+        Edge {
+            vertices: [VertexId(1); 2],
+            curve: collapsed_curve(south, TAU),
+            range: [0., TAU],
+        },
+        // The hole: parallels u = lo and u = hi, meridians v = a and v = b.
+        Edge {
+            vertices: [VertexId(2), VertexId(5)],
+            curve: iso(ParameterAxis::U, lo),
+            range: [a, b],
+        },
+        Edge {
+            vertices: [VertexId(5), VertexId(4)],
+            curve: iso(ParameterAxis::V, b),
+            range: [lo, hi],
+        },
+        Edge {
+            vertices: [VertexId(3), VertexId(4)],
+            curve: iso(ParameterAxis::U, hi),
+            range: [a, b],
+        },
+        Edge {
+            vertices: [VertexId(2), VertexId(3)],
+            curve: iso(ParameterAxis::V, a),
+            range: [lo, hi],
+        },
+    ];
+    // Outer loop: the seam down at v = 0, the south pole line, the seam up at
+    // v = 2pi and the north pole line back. The hole runs clockwise in the chart.
+    r.coedges = vec![
+        coedge(0, true, line2([0., 0.], [1., 0.], [0., PI])),
+        coedge(2, true, line2([PI, 0.], [0., 1.], [0., TAU])),
+        coedge(0, false, line2([0., TAU], [1., 0.], [0., PI])),
+        coedge(1, true, line2([0., TAU], [0., -1.], [0., TAU])),
+        coedge(3, true, line2([lo, 0.], [0., 1.], [a, b])),
+        coedge(4, true, line2([0., b], [1., 0.], [lo, hi])),
+        coedge(5, false, line2([hi, 0.], [0., 1.], [a, b])),
+        coedge(6, false, line2([0., a], [1., 0.], [lo, hi])),
+    ];
+    r.wires = vec![
+        Wire {
+            coedges: (0..4).map(CoedgeId).collect(),
+        },
+        Wire {
+            coedges: (4..8).map(CoedgeId).collect(),
+        },
+    ];
+    r.faces.push(Face {
+        surface: SurfaceGeometry::Nurbs(surface),
+        outer: WireId(0),
+        holes: vec![WireId(1)],
+        orientation: Orientation::Forward,
+    });
+    r
+}
+
+#[test]
+fn coarse_normal_angles_converge_beside_poles() {
+    // At a 12.5 um chord this face meshed at normal angles of 15 degrees and below
+    // and failed from 20, as the Onshape export's two-pole B-spline faces did. The
+    // hole passes 44 um from each pole, closer than the seam's first samples beside
+    // them (45 um, and 93 um from 20 degrees), so the polar caps' rings through those
+    // samples crossed it, and the plain triangulation that replaced them fanned pole
+    // copies along the seam. Splitting such a wedge's ray along the seam placed a
+    // vertex exactly on a seam sample, and the facets beside that pair were split
+    // until the rounds ran out (at 30 degrees; at 20 and 45 the fans folded and
+    // repeated a triangle). Such a face is now meshed again with its rings pulled
+    // toward the poles.
+    let n = normalize(holed_spheroid(0.19));
+    assert!(n.is_collapsed(EdgeId(1)) && n.is_collapsed(EdgeId(2)));
+    for degrees in [10., 15., 20., 30., 45.] {
+        let t = tol(12.5e-6, f64::to_radians(degrees));
+        let mesh = tessellate_faces(&n, &[FaceId(0)], t, TessellationOptions::default()).unwrap();
+        verify_within(&mesh, &n, t, 1.05);
+        for pole in [[0., 0., 0.5 * MM], [0., 0., -0.5 * MM]] {
+            let at = mesh.data().positions.iter().filter(|&&p| p == pole);
+            assert_eq!(at.count(), 1);
+        }
+        let again = tessellate_faces(&n, &[FaceId(0)], t, TessellationOptions::default()).unwrap();
+        assert_eq!(mesh.data().triangles, again.data().triangles);
         assert_eq!(mesh.data().positions, again.data().positions);
     }
 }

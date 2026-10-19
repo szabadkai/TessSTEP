@@ -358,12 +358,40 @@ samples beside the run and at the run's interior pole-copy coordinates, replaces
 run in the polygon; between pole line and ring each pole-copy interval becomes a
 collapsed sliver and a wedge between consecutive ring rays, and the rest of the face,
 bounded by the ring, is ear clipped as before. Ray splits and ring-edge splits keep
-the fan monotone. A ring that would leave the face or cross a loop is not built, and
-that run keeps the plain triangulation; a folded wedge found there requests a pole
-sample between its rays (the collapsed edge is parameter-only) and restarts the pass,
-and a split whose pole ray coincides with a boundary segment requests that segment
-instead. The 36 B-spline faces of the Onshape export with two `VERTEX_LOOP` poles
-each used to exhaust their boundary passes and now mesh.
+the fan monotone. A ring that would leave the face or cross a loop makes the capped
+polygon invalid, and the face then keeps the plain triangulation. There a folded
+wedge requests a pole sample between its rays (the collapsed edge is parameter-only)
+and restarts the pass, and a split whose pole ray coincides with a boundary segment
+requests that segment instead. The 36 B-spline faces of the Onshape export with two
+`VERTEX_LOOP` poles each used to exhaust their boundary passes and now mesh.
+
+How far the samples beside a run lie from the pole depends on the tolerances, the
+normal angle among them (edge sampling bounds the tangent angle), so the rings used
+to fit at fine angles and cross a hole at coarse ones (Milestone 23.1). Each of those
+36 faces is cut by a hole loop that passes 23 µm from both poles. At a 12.5 µm chord
+and 15° the seam's first samples lie 20 µm from the poles and the caps fit; from 20°
+they lie 40 µm away (85 µm at 45°), the hole has 19 or 15 samples instead of 25, and
+the rings crossed it. The plain triangulation then fanned a pole copy to two
+consecutive seam samples, a wedge of no angle whose longer ray runs along the seam;
+splitting that ray at its midpoint placed a vertex exactly on the nearer seam sample,
+so the facets beside the pair had no area, never passed and were split until the
+rounds ran out (`max_rounds` on face #2076 at 30°). Elsewhere such fans fold: they
+repeat a triangle, or a folded wedge requests a pole sample that the face already has,
+in every pass until the passes run out (nine faces of the export, once #2076 meshed).
+The plain triangulation still suits most faces whose caps do not fit, so it stays
+first: a half cone bounded by an arc and two straight generators, which are sampled
+only at apex and base, fans best from the apex (pulled rings gave the half cones of
+the corpus file `pr1ct.stp` 758 and 606 triangles instead of 32 and 24). A face whose
+plain triangulation fails is meshed again, and in later passes, with the interior
+vertices of every ring pulled toward their pole lines, halving their offsets up to
+eight times until the capped polygon is valid (the ring still ends at the run's
+neighbours). It fails when it runs out of rounds after split closure, exhausts the
+face's `planar.max_vertices` or `planar.max_triangles`, repeats a triangle in the
+assembled mesh, or still requests boundary samples in a pass whose samples equal the
+previous pass's (requests that change nothing would repeat until the passes run out).
+Each of these used to fail the call, so meshes that converged are unchanged. The
+export now meshes as a closed solid at every angle from 10° to 60° and every chord
+from 12.5 to 100 µm.
 
 The hemisphere and apex-cone kernel tests
 (`pole_and_apex_charts_close_with_collapsed_edges`) check watertightness, one welded
@@ -371,8 +399,12 @@ pole vertex, the chord-dependent volume bound, dense independent polar-wedge pro
 (within 5% of the tolerances) and determinism; a sphere from pole to pole with one
 seam and a hole reaching within 0.37 rad of both poles
 (`pole_caps_keep_fans_monotone_beside_seams_and_holes`) checks dense probes and that
-every facet at a pole faces outward. Collapsed B-spline sides use the same mechanism;
-see [curved import](CURVED_IMPORT.md).
+every facet at a pole faces outward. A bicubic B-spline spheroid 1 mm long, with
+collapsed end rows, a seam and an isocurve hole 44 µm from both poles
+(`coarse_normal_angles_converge_beside_poles`), meshes within the tolerances at
+every angle from 10° to 45° at a 12.5 µm chord; before the rings were pulled in it
+failed from 20°. Collapsed B-spline sides use the same mechanism; see
+[curved import](CURVED_IMPORT.md).
 
 ## Owned shell and solid meshes (Milestone 17)
 

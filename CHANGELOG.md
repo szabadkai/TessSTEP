@@ -97,6 +97,19 @@ import meshes 617 of its roots instead of 545.
   the tag, and the **Prepare release** workflow sets the version, dates the Unreleased
   section, pushes the commit and tag to `main` and starts the release from the Actions
   tab. See [docs/RELEASING.md](docs/RELEASING.md).
+- Tessellation no longer fails at coarse normal angles beside poles (Milestone 23.1).
+  Edge sampling bounds the tangent angle, so a coarser angle puts the samples beside
+  a pole farther out. A polar cap's ring through them then crossed a hole passing the
+  pole closer, and the face fell back to the plain triangulation. There a wedge fanned
+  along a seam split onto a seam sample and never converged, or the fans folded into a
+  repeated triangle or into requests for a pole sample the face already had. A face
+  whose fallback fails that way (out of rounds, out of its vertex or triangle budget,
+  a repeated triangle, or requests that change no sample) is now meshed again with its
+  rings pulled toward the poles. Meshes that converged are unchanged. The Onshape
+  `Core__2_.step`, which meshed only at 15° and below, imports as a closed solid at
+  every angle from 10° to 60° and chord from 12.5 to 100 µm (5,852.5 mm³ at 12.5 µm and
+  30°). Tessellation errors from imports name the STEP face (`tessellation face
+  #2076: …`) instead of its model-local index.
 
 ## 1.0.0 — 2026-10-10
 

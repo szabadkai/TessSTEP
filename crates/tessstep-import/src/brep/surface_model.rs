@@ -66,7 +66,7 @@ impl SurfaceShell {
                         .and_then(|f| self.faces.get(f.0).copied())
                         .or(Some(self.entity)),
                     source: None,
-                    message: e.to_string(),
+                    message: crate::tessellation_message(&e, &self.faces),
                 })?;
         // Model-local face indices become physical STEP IDs; labels need no new check.
         Ok(mesh.relabel_faces(|id| self.faces[id as usize].get()))

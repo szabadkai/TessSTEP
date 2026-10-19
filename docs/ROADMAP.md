@@ -1009,10 +1009,32 @@ so these counts measure reach, not the frequencies PreForm users see.
 Each item lands with an authored fixture, typed outcomes and reviewed corpus movements.
 The collection benchmark is repeated on every item.
 
-- **23.1 Coarse normal angles converge.** `Core__2_.step` (Onshape) meshes at 15° and
-  below. At 20° and above it fails at every chord from 12.5 to 100 µm: one face
-  exhausts `max_rounds`. A looser angle must never turn a converging face into a
-  failure.
+- **23.1 Coarse normal angles converge — delivered 2026-10-19.** `Core__2_.step`
+  (Onshape) meshed at 15° and below. At 20° and above it failed at every chord from
+  12.5 to 100 µm: one of its 36 two-pole B-spline faces exhausted `max_rounds` (#2076
+  at 30°). Each of those faces has a hole loop passing 23 µm from both poles. Edge
+  sampling bounds the tangent angle, so from 20° the seam's first samples beside the
+  poles lie 40 µm away instead of 20 µm and the hole has 15–19 samples instead of 25.
+  The polar caps' rings through those samples crossed the hole, and the face fell back
+  to the plain triangulation. That fanned a pole copy to two consecutive seam samples,
+  so splitting the wedge's longer ray (along the seam) put a vertex exactly on the
+  nearer sample, and the facets beside the pair had no area and never passed. Pulled
+  rings fix it but cost faces that the fallback suits (a half cone with straight
+  generators: 32 → 758 triangles), so the pull is a rescue. A face whose fallback runs
+  out of rounds after split closure, exhausts its vertex or triangle budget, repeats a
+  triangle in the assembled mesh, or keeps requesting samples it already has (folded
+  fans asking for an existing pole sample) is meshed again with its rings pulled
+  toward the poles (offsets halved up to eight times). Every such face used to fail,
+  so no converging mesh changes. Through `ts_survey` the export imports as a closed
+  solid at every angle from 10° to 60° and chord from 12.5 to 100 µm; at 12.5 µm it
+  has 29,932, 27,882 and 28,034 triangles at 20°, 30° and 45° and 5,852.5 mm³ (HOOPS:
+  5,851.9 mm³, open); 10° and 15° are unchanged. Import diagnostics now name the face by STEP entity
+  (`tessellation face #2076: …`), not by its model-local index. Evidence:
+  `coarse_normal_angles_converge_beside_poles` (a bicubic B-spline spheroid with a
+  seam and an isocurve hole 44 µm from both poles; before, it failed from 20°),
+  `tessellation_diagnostics_name_the_step_face`, the corpus check (main's seven
+  movements only, and identical meshes for every surveyed root) and the benchmark in
+  [VALIDATION.md](VALIDATION.md).
 - **23.2 Per-face planar budgets follow the requested mesh.** At 12.5 µm three NIST
   files lose their only body to the 10M `planar.max_work` per face:
   `nist_ctc_02_asme1_rc`, `nist_ftc_09_asme1_rd` and `nist_stc_09_asme1_ap242-e3`. All
@@ -1092,7 +1114,7 @@ Order, by measured impact (re-evaluated 2026-10-13):
 4. 23.6, for the large multi-body files.
 5. 23.5 (deviation policy, 12 files; horn tori, 8 files).
 6. 23.1 (1 file; until then PreForm can pass 15° or less, since TessSTEP's normal angle
-   and HOOPS's segment angle measure different things).
+   and HOOPS's segment angle measure different things). Delivered 2026-10-19.
 7. 23.7 closes the milestone, with the C/C++ exposure of 23.2, 23.6 and 23.10 in one
    ABI 1.2 revision.
 

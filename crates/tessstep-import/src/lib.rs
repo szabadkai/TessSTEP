@@ -260,11 +260,28 @@ impl ImportedSolid {
                             .and_then(|f| self.faces.get(f.0).copied())
                             .or(Some(self.root)),
                         source: None,
-                        message: e.to_string(),
+                        message: tessellation_message(&e, &self.faces),
                     }
                 })?;
         // Model-local face indices become physical STEP IDs; labels need no new check.
         Ok(mesh.relabel_faces(|id| self.faces[id as usize].get()))
+    }
+}
+/// The tessellation diagnostic with its face named by STEP entity instead of by the
+/// model-local index (`tessellation face #2076: ...` for `tessellation
+/// Some(FaceId(2)): ...`).
+pub(crate) fn tessellation_message(
+    e: &tessstep_tessellate::TessellationError,
+    faces: &[EntityId],
+) -> String {
+    let message = e.to_string();
+    match e.face.and_then(|f| Some((f, faces.get(f.0)?))) {
+        Some((face, entity)) => message.replacen(
+            &format!("{:?}", Some(face)),
+            &format!("face #{}", entity.get()),
+            1,
+        ),
+        None => message,
     }
 }
 fn boundary_limit(e: &tessstep_tessellate::BoundaryError) -> bool {
