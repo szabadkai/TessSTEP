@@ -132,6 +132,11 @@ BREP_EXPECTED = {
     "brep-hole-outer-bound.step": (("accepted",) * 3, (0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1), (math.pi * 1500e-9, 0.01)),
     "brep-far-generator.step": (("accepted",) * 3, (0, 0, 0, 0, 2), (math.pi / 3 * 1e-6, 0.01)),
     "brep-sampled-peak.step": (("accepted",) * 3, (0, 1, 0, 0, 0, 0, 0, 0, 1), (math.pi * 2000e-9, 0.01)),
+    # Mesh loop healing: a planar flap of no thickness under the box's top face is
+    # merged into it (one collapsed face); a 3 um crescent sliver on a cylinder cap
+    # beside a vertex 3 um off its arcs is collapsed at the working tolerance.
+    "brep-lens-flap.step": (("accepted",) * 3, (0, 0, 0, 0, 0, 1), (1e-6, math.inf)),
+    "brep-crescent-sliver.step": (("accepted",) * 3, (0, 1, 0, 0, 0, 1, 0, 0, 0, 3), (math.pi * 2000e-9, 0.01)),
 
     # Topology repair fixtures (corpus/geometry/repair_fixtures.py): strict import
     # rejects each defect; REPAIR_EXPECTED checks the opt-in repair of the same files.
@@ -175,7 +180,8 @@ ADAPTATIONS = ("inferred_outer_bounds", "inserted_seams", "split_edges", "rechar
 # Model tolerances of fixtures with a context uncertainty other than the default 1e-8 m.
 BREP_MODEL_TOLERANCE = {"brep-near-surface.step": 1e-6, "brep-far-surface.step": 1e-6,
                         "brep-vertex-off-curve.step": 1e-6, "brep-short-side.step": 5e-5,
-                        "brep-far-generator.step": 1e-6, "brep-sampled-peak.step": 2.7e-6}
+                        "brep-far-generator.step": 1e-6, "brep-sampled-peak.step": 2.7e-6,
+                        "brep-crescent-sliver.step": 1e-6}
 # Strict import (`brep --strict`) of fixtures whose default import tolerates an
 # exporter deviation: expected stages.
 BREP_STRICT_EXPECTED = {"brep-hole-outer-bound.step": ("accepted", "accepted", "rejected")}

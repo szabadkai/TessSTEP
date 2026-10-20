@@ -1,4 +1,5 @@
 //! Edge-based B-rep solids with elementary, B-spline and swept geometry.
+mod coincident;
 mod outer;
 mod scan;
 mod sewing;
@@ -1408,7 +1409,12 @@ impl Builder {
         // Opt-in sewing first: it may grow the working tolerance by its merge distance.
         let repairs = self.sew(c, &mut faces, root, options)?;
         let tolerance = c.tolerance.distance().as_metres();
-        self.collapse_slivers(c, &mut faces, tolerance)?;
+        // Vertices accepted off their curves widen the sliver test to the working
+        // tolerance they imply, as every later check: a sliver whose second edge ends
+        // at such a vertex runs that far from the first.
+        let reach = self.policy.working(self.deviation).max(tolerance);
+        self.collapse_slivers(c, &mut faces, reach)?;
+        self.merge_coincident(c, &mut faces, tolerance)?;
         // Plan every face; annular faces without aligned seam vertices request edge
         // splits, which are applied to all faces before planning again.
         let mut plans = Vec::new();

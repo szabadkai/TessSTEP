@@ -1,5 +1,5 @@
 //! Usage: cargo run -p tessstep-import --example brep -- FILE ROOT_ID METRES_PER_UNIT
-//!     [--degrees] [--model-tolerance METRES] [--chord METRES] [--strict] [--repair]
+//!     [--degrees] [--model-tolerance METRES] [--chord METRES] [--angle RADIANS] [--strict] [--repair]
 //!     [--deviation-factor F]
 //! Imports one MANIFOLD_SOLID_BREP with the curved B-rep profile and reports
 //! profile/geometry/tessellation stages independently as JSON. Plane angles are
@@ -42,6 +42,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
     };
     let model_tolerance = value("--model-tolerance", 1e-8)?;
     let chord = value("--chord", 1e-6)?;
+    let normal_angle = value("--angle", 0.1)?;
     let deviation_factor = value("--deviation-factor", ImportOptions::DEVIATION_FACTOR)?;
     if args.len() != 3 {
         return Err("usage: brep FILE ROOT_ID METRES_PER_UNIT [--degrees] [--model-tolerance METRES] [--chord METRES] [--strict] [--repair] [--deviation-factor F]".into());
@@ -58,7 +59,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         ParseLimits::default(),
     )?;
     let model = ModelTolerance::new(Length::metres(model_tolerance)?, Angle::radians(1e-8)?)?;
-    let tolerance = TessellationTolerance::new(Length::metres(chord)?, Angle::radians(0.1)?)?;
+    let tolerance = TessellationTolerance::new(Length::metres(chord)?, Angle::radians(normal_angle)?)?;
     let options = ImportOptions {
         strict,
         repair: if repair {
@@ -67,7 +68,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             RepairOptions::default()
         },
         deviation_factor,
-        ..ImportOptions::default()
+        ..ImportOptions::for_document(&doc)
     };
     let imported = import_brep_solid(&doc, root, unit, angle, model, options);
     let adaptations = imported

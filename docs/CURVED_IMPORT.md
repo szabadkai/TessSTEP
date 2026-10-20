@@ -205,7 +205,30 @@ Each loop is classified by its winding in the periodic surface axes.
   written beside the arc it approximates, 0.1 µm apart under a 20 µm uncertainty) is
   removed before planning; every use and entity link of the second edge is retargeted
   onto the first (an analytic edge survives a B-spline), so neighbours share one edge
-  and the shell stays closed. The removal is reported as `collapsed_faces`.
+  and the shell stays closed. The removal is reported as `collapsed_faces`. The test
+  uses the working tolerance the vertex deviations accepted so far imply
+  ([tolerance policy](#tolerance-policy)), as every later check does: a sliver whose
+  B-spline tail ends at a vertex 9 µm off its arc runs that far from the arc, and
+  trimming would otherwise reject the face it bounds, 22 µm long under a 19 µm
+  working tolerance, as a degenerate loop.
+* **Coincident faces.** A face bounded by one loop that splits into a chain shared
+  with one neighbour and a chain shared with other faces, whose sampled boundary and
+  interior lie within the model tolerance of the neighbour's surface *facing away
+  from it*, is the near side of a lens of no thickness: an exporter wrote a 49 µm
+  strip of a plane that cuts a 10 mm fillet cylinder 0.03 µm below its tangent line,
+  and the plane face and the cylinder's strip meshed into the same triangles with
+  opposite windings (`DuplicateTriangle`, now located at the face of the repeat). The
+  face is merged into the neighbour before planning: the neighbour's loop runs along
+  the face's other chain instead of the shared one, the face and the shared edges are
+  removed, and the merge counts in `collapsed_faces`. The face must be the smaller
+  region (two faces on one plane satisfy the surface test both ways), must not be a
+  sliver (its other chain running along the shared one within the tolerance is left
+  as written), and a face continuing its neighbour on one surface, facing the same
+  way, is not a lens. Only lenses thinner than the model tolerance qualify, not the
+  working tolerance: an accepted vertex or edge deviation says nothing about the
+  volume between two faces. A face whose overlap with its neighbour is only part of
+  either (the same plane 1.75 µm through a fillet, crossing it along two generators
+  that are no edges) is not healed; its repeat is still located.
 * **Edge splits.** When no aligned vertex pair exists (for example two closed circles
   whose vertices sit at different angles), the loop edge that the isoparametric line
   through a vertex of the other loop crosses is split there. Both halves keep the

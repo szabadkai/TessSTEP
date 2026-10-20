@@ -9,6 +9,19 @@ corpus compatibility record is `corpus/baseline.json` at its tag; see
 
 Parity work against HOOPS Exchange on the PreForm CAD collection.
 
+- Mesh loop healing for three exporter defects, each counted or located, none
+  moving a coordinate. A face that lies on a neighbouring face's surface facing away
+  from it (a plane strip written over the strip of a fillet cylinder it cuts 0.03 µm
+  below its tangent line: a lens of no thickness, which meshed into the same
+  triangles twice) is merged into the neighbour before planning and counted in
+  `Adaptations::collapsed_faces`; a duplicate triangle that remains names the face
+  of its repeat instead of none. A sliver face whose edges coincide only within the
+  working tolerance an accepted vertex deviation implies is collapsed at that
+  tolerance, as every later check already used it. Edge sampling no longer samples a
+  knot within the model tolerance of the edge's vertex (an exporter's triple knot 3
+  pm before it, which doubled a face boundary back on itself at the next edge's image
+  of the vertex). Fixtures: `brep-lens-flap.step`, `brep-crescent-sliver.step`.
+
 - Assemblies written by HOOPS Exchange (Shapr3D exports among them) and the CATIA V4
   STEP interface link: an item defined transformation that lists the parent's placement
   before the child's frame is read by membership, counted as

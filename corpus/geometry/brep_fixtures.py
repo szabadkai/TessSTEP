@@ -956,6 +956,73 @@ def fixtures():
     ]
     s.write("brep-sampled-peak.step", faces, context=context(uncertainty="2.7E-3"))
 
+    # Mesh loop healing: a 10 mm box whose top face also covers a 1 mm strip beyond
+    # the front edge (its loop detours around the strip), with a second planar face
+    # under the strip facing down: a flap of no thickness, as an exporter wrote a
+    # plane face over the strip of a fillet cylinder it cuts 0.03 um below its
+    # tangent line. The strip face lies on the top face's plane facing away from it,
+    # so it is merged into the top face (one collapsed face); the box stays 1000 mm3.
+    s = Step("Original 10 mm box with a zero-thickness planar flap folded under its top face beyond the front edge")
+    corners = {}
+    for i in range(8):
+        p = tuple(10 if (i >> k) & 1 else 0 for k in range(3))
+        corners[i] = (p, s.vertex(p))
+    edges = {}
+
+    def use(a, b):
+        if (b, a) in edges:
+            return edges[(b, a)], False
+        if (a, b) not in edges:
+            pa, pb = corners[a][0], corners[b][0]
+            edges[(a, b)] = s.edge(corners[a][1], corners[b][1], s.line(pa, [pb[k] - pa[k] for k in range(3)]))
+        return edges[(a, b)], True
+
+    faces = []
+    for ring, normal, ref in [
+        ((0, 2, 3, 1), (0, 0, -1), (0, 1, 0)), ((0, 1, 5, 4), (0, -1, 0), (1, 0, 0)),
+        ((2, 6, 7, 3), (0, 1, 0), (0, 0, 1)), ((0, 4, 6, 2), (-1, 0, 0), (0, 0, 1)),
+        ((1, 3, 7, 5), (1, 0, 0), (0, 1, 0)),
+    ]:
+        uses = [use(ring[i], ring[(i + 1) % 4]) for i in range(4)]
+        faces.append(s.face([s.bound(uses, outer=True)], s.plane(corners[ring[0]][0], normal, ref)))
+    # The top face (4, 5, 7, 6) with the front edge 4 -> 5 replaced by the detour
+    # 4 -> 4' -> 5' -> 5 around the strip y in [-1, 0]; the strip face runs 4 -> 5
+    # along the front face's top edge and back along the detour.
+    a2, b2 = (0, -1, 10), (10, -1, 10)
+    va2, vb2 = s.vertex(a2), s.vertex(b2)
+    e1 = s.edge(corners[4][1], va2, s.line(corners[4][0], (0, -1, 0)))
+    e2 = s.edge(va2, vb2, s.line(a2, (1, 0, 0)))
+    e3 = s.edge(vb2, corners[5][1], s.line(b2, (0, 1, 0)))
+    top = [(e1, True), (e2, True), (e3, True), use(5, 7), use(7, 6), use(6, 4)]
+    faces.append(s.face([s.bound(top, outer=True)], s.plane(corners[4][0], (0, 0, 1), (1, 0, 0))))
+    strip = [use(4, 5), (e3, False), (e2, False), (e1, False)]
+    faces.append(s.face([s.bound(strip, outer=True)], s.plane(corners[4][0], (0, 0, -1), (1, 0, 0))))
+    s.write("brep-lens-flap.step", faces, context=context())
+
+    # A cylinder r=10 h=20 under a 1 um uncertainty whose top circle is two half
+    # arcs between V1 = (10.003, 0, 20), 3 um outside the circle, and V2 = (-10, 0,
+    # 20); the cap is bounded by a second arc 3 um inside the first at its apex
+    # (centre (0, -0.003, 20)), and a crescent face fills the gap between the arcs.
+    # The crescent's arcs coincide only within the working tolerance the vertex
+    # implies (7 um), so it is a sliver face only there: collapsed, the cap uses the
+    # outer arc and the mesh is the full cylinder.
+    s = Step("Original cylinder r=10 h=20 mm under a 1 um uncertainty with a 3 um crescent sliver on its cap beside a vertex 3 um off its arcs")
+    v0 = s.vertex((10, 0, 0))
+    v1, v2 = s.vertex((10.003, 0, 20)), s.vertex((-10, 0, 20))
+    bottom = s.edge(v0, v0, s.circle((0, 0, 0), (0, 0, 1), (1, 0, 0), 10))
+    outer = s.circle((0, 0, 20), (0, 0, 1), (1, 0, 0), 10)
+    arc1 = s.edge(v1, v2, outer)
+    arc2 = s.edge(v2, v1, outer)
+    inner = s.edge(v1, v2, s.circle((0, -0.003, 20), (0, 0, 1), (1, 0, 0), math.sqrt(100 + 0.003 ** 2)))
+    surface = s.add(f"CYLINDRICAL_SURFACE('',#{s.placement((0, 0, 0), (0, 0, 1), (1, 0, 0))},10.)")
+    faces = [
+        s.face([s.bound([(bottom, True)]), s.bound([(arc2, False), (arc1, False)])], surface),
+        s.face([s.bound([(bottom, False)], outer=True)], s.plane((0, 0, 0), (0, 0, 1)), same=False),
+        s.face([s.bound([(inner, True), (arc2, True)], outer=True)], s.plane((0, 0, 20), (0, 0, 1))),
+        s.face([s.bound([(arc1, True), (inner, False)], outer=True)], s.plane((0, 0, 20), (0, 0, 1))),
+    ]
+    s.write("brep-crescent-sliver.step", faces, context=context(uncertainty="1.E-3"))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

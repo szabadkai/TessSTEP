@@ -28,7 +28,14 @@ onto the vertex, so an end segment deviates from the curve by that offset in add
 to the chord. A larger offset fails sampling. Seed parameters within numerical noise
 of each other or of the range ends (a range starting at -5e-17 beside the period
 break at 0) are dropped, since a span of no length can never satisfy the chord
-direction. At internal knots, adjacent spans retain the same stored position; a
+direction. A curve break (knot) whose point lies within the model tolerance of a
+range end's is such a span too: the end sample moves onto the vertex, which may sit
+that far off the curve, so the span's chord would follow the vertex offset instead of
+the curve. An exporter wrote a B-spline edge whose triple knot sits 3 pm before its
+vertex, which the neighbouring line's image places 0.27 nm further along the chart,
+so the knot sample made the face boundary double back on itself at that join at
+floating-point resolution; the knot is no longer sampled. Requested (refinement)
+parameters are kept, since a dropped request would only be made again. At internal knots, adjacent spans retain the same stored position; a
 permitted small discrepancy is included in chord checks. Raw model geometry is never
 changed. A full closed circle retains both parameter endpoints with the same
 canonical vertex position.
