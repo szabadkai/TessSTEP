@@ -107,8 +107,18 @@ moves a hole outside the outer polygon fails explicitly, even when the separatel
 reconstructed smooth trim passed. Callers may resample edges more finely and retry.
 
 Deterministic visible bridges join holes to the current polygon; bounded ear clipping
-then produces triangles without Steiner vertices. Each hole takes the shortest visible
-bridge to the current polygon (ties by the lowest hole, then polygon position).
+then produces triangles without Steiner vertices. Each hole, in face order, takes the
+shortest visible bridge to the current polygon (ties by the lowest hole, then polygon
+position). A bridge may not cross a hole not yet bridged, so a hole that later holes
+enclose (a square pad between two notched pockets, say, with no corner of the face in
+sight past them) has no bridge in face order. The remaining holes are then bridged
+leftmost first (by the lowest u, then v, of their vertices; ties keep face order): a
+leftward ray from the leftmost vertex of the leftmost remaining hole reaches the
+polygon, and the polygon vertex it finds there (the hit edge's endpoint, or the vertex
+inside that sight triangle at the smallest angle to the ray) is visible from it, since
+the whole triangle lies at or left of that vertex, where no unbridged hole reaches.
+Faces whose holes bridge in face order keep that order and their triangles; the
+reordering only ever runs on a face that failed with `unresolved triangulation`.
 Candidates are tested for visibility in that order, in batches of the 32 shortest
 untested ones, so the search ends at the first visible bridge; it used to test every
 candidate shorter than the best so far in index order, each test linear in the

@@ -956,6 +956,69 @@ def fixtures():
     ]
     s.write("brep-sampled-peak.step", faces, context=context(uncertainty="2.7E-3"))
 
+    # A 10 x 10 x 2 mm plate with three prismatic through holes: a 2 x 2 square in
+    # the middle, listed first on both plate faces, between an L along the left and
+    # bottom sides and an L along the right and top sides. No corner of a plate face
+    # is visible from the square past the Ls, so bridged in face order it has no
+    # bridge into the face polygon; the triangulator must bridge the Ls first. The
+    # top face writes every loop as FACE_BOUND (its outer bound is inferred), as the
+    # exporter of the customer file this reproduces does.
+    s = Step("Original 10 x 10 x 2 mm plate with a square through hole enclosed by two L-shaped through holes listed after it")
+    rings = {
+        "o": [(0, 0), (10, 0), (10, 10), (0, 10)],
+        "s": [(4, 4), (6, 4), (6, 6), (4, 6)],
+        "l": [(1, 1), (9, 1), (9, 2), (2, 2), (2, 7), (1, 7)],
+        "u": [(9, 9), (1, 9), (1, 8), (8, 8), (8, 3), (9, 3)],
+    }
+    points = {f"{name}{i}{z}": (x, y, 2 if z == "t" else 0)
+              for name, ring in rings.items() for i, (x, y) in enumerate(ring) for z in "bt"}
+    vertices = {name: s.vertex(p) for name, p in points.items()}
+    edges = {}
+
+    def use(a, b):
+        if (b, a) in edges:
+            return edges[(b, a)], False
+        if (a, b) not in edges:
+            pa, pb = points[a], points[b]
+            edges[(a, b)] = s.edge(vertices[a], vertices[b], s.line(pa, [pb[k] - pa[k] for k in range(3)]))
+        return edges[(a, b)], True
+
+    def loop(names, normal, hole=False):
+        """Edge uses around the point names, counterclockwise about `normal` (clockwise
+        for a hole); the names are reversed when their Newell normal disagrees."""
+        p = [points[n] for n in names]
+        newell = [sum((p[i][(k + 1) % 3] - p[(i + 1) % len(p)][(k + 1) % 3]) *
+                      (p[i][(k + 2) % 3] + p[(i + 1) % len(p)][(k + 2) % 3]) for i in range(len(p)))
+                  for k in range(3)]
+        if (sum(newell[k] * normal[k] for k in range(3)) < 0) != hole:
+            names = names[::-1]
+        return [use(names[i], names[(i + 1) % len(names)]) for i in range(len(names))]
+
+    def face(loops, normal, labelled=True):
+        """Planar face bounded by the first loop with the others as holes; `labelled`
+        writes FACE_OUTER_BOUND on the first, else every loop is a FACE_BOUND."""
+        p0, p1 = points[loops[0][0]], points[loops[0][1]]
+        d = [p1[k] - p0[k] for k in range(3)]
+        length = math.sqrt(sum(x * x for x in d))
+        bounds = [s.bound(loop(loops[0], normal), outer=labelled)]
+        bounds += [s.bound(loop(names, normal, hole=True)) for names in loops[1:]]
+        return s.face(bounds, s.plane(p0, normal, [x / length for x in d]))
+
+    faces = [
+        face([[f"{name}{i}t" for i in range(len(ring))] for name, ring in rings.items()], (0, 0, 1), labelled=False),
+        face([[f"{name}{i}b" for i in range(len(ring))] for name, ring in rings.items()], (0, 0, -1)),
+    ]
+    # Walls face away from the material: out of the plate, into each hole.
+    for name, ring in rings.items():
+        for i in range(len(ring)):
+            (x0, y0), (x1, y1) = ring[i], ring[(i + 1) % len(ring)]
+            d = (x1 - x0, y1 - y0)
+            length = math.hypot(*d)
+            normal = (d[1] / length, -d[0] / length, 0) if name == "o" else (-d[1] / length, d[0] / length, 0)
+            j = (i + 1) % len(ring)
+            faces.append(face([[f"{name}{i}b", f"{name}{j}b", f"{name}{j}t", f"{name}{i}t"]], normal))
+    s.write("brep-enclosed-hole.step", faces)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

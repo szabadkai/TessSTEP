@@ -132,6 +132,9 @@ BREP_EXPECTED = {
     "brep-hole-outer-bound.step": (("accepted",) * 3, (0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1), (math.pi * 1500e-9, 0.01)),
     "brep-far-generator.step": (("accepted",) * 3, (0, 0, 0, 0, 2), (math.pi / 3 * 1e-6, 0.01)),
     "brep-sampled-peak.step": (("accepted",) * 3, (0, 1, 0, 0, 0, 0, 0, 0, 1), (math.pi * 2000e-9, 0.01)),
+    # A plate face whose first hole no face corner can see past two L-shaped holes
+    # listed after it: the triangulator bridges the enclosing holes first.
+    "brep-enclosed-hole.step": (("accepted",) * 3, (1,), (140e-9, math.inf)),
 
     # Topology repair fixtures (corpus/geometry/repair_fixtures.py): strict import
     # rejects each defect; REPAIR_EXPECTED checks the opt-in repair of the same files.

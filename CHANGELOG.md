@@ -9,6 +9,13 @@ corpus compatibility record is `corpus/baseline.json` at its tag; see
 
 Parity work against HOOPS Exchange on the PreForm CAD collection.
 
+- Planar triangulation bridges a hole that the holes listed after it enclose. Holes
+  were bridged into the face polygon in face order, and a bridge may not cross an
+  unbridged hole, so a face whose first hole saw no polygon vertex past the later
+  ones (a square through hole between two L-shaped ones, as in four customer solids)
+  failed with `unresolved triangulation`. Such a face now bridges its remaining holes
+  leftmost first, which always has a visible bridge. Faces whose holes bridged in
+  face order keep their triangles (`brep-enclosed-hole.step`).
 - Assemblies written by HOOPS Exchange (Shapr3D exports among them) and the CATIA V4
   STEP interface link: an item defined transformation that lists the parent's placement
   before the child's frame is read by membership, counted as

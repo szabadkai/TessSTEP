@@ -67,7 +67,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
             RepairOptions::default()
         },
         deviation_factor,
-        ..ImportOptions::default()
+        ..ImportOptions::for_document(&doc)
     };
     let imported = import_brep_solid(&doc, root, unit, angle, model, options);
     let adaptations = imported
