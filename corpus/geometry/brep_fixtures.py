@@ -181,6 +181,29 @@ def box(s, lo, hi):
     return faces
 
 
+def polyhedron(s, points, rings):
+    """Planar faces of a polyhedron: corner coordinates and, per face, a ring of corner
+    indices counterclockwise seen from outside with the plane's normal and reference
+    direction. Edges are shared by corner pair, so a ring may run out and back along
+    two edges of one line."""
+    vertices = [s.vertex(p) for p in points]
+    edges = {}
+
+    def edge(a, b):
+        if (b, a) in edges:
+            return edges[(b, a)], False
+        if (a, b) not in edges:
+            pa, pb = points[a], points[b]
+            edges[(a, b)] = s.edge(vertices[a], vertices[b], s.line(pa, [pb[k] - pa[k] for k in range(3)]))
+        return edges[(a, b)], True
+
+    faces = []
+    for ring, normal, ref in rings:
+        uses = [edge(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+        faces.append(s.face([s.bound(uses, outer=True)], s.plane(points[ring[1]], normal, ref)))
+    return faces
+
+
 def fixtures():
     s = Step("Original solid cylinder r=10 h=20 mm; annular side face without a seam edge")
     s.write("brep-cylinder.step", cylinder(s, 10, 0, 20), context=context())
@@ -955,6 +978,42 @@ def fixtures():
         s.face([s.bound([(top, True)], outer=True)], s.plane((0, 0, 20), (0, 0, 1))),
     ]
     s.write("brep-sampled-peak.step", faces, context=context(uncertainty="2.7E-3"))
+
+    # Slab 10 x 10 x 5 mm with two fins 2 x 3 x 3 mm standing flush with its wall
+    # x = 0, over y in [7, 10] and over y in [0, 3]. The wall's top edge A-B spans the
+    # whole wall while each fin's base edge spans only its part, so the slab top
+    # between the fins runs out to B along the wall edge and back along the first
+    # fin's base edge, and in along the second fin's base edge and out along the wall
+    # edge at A: two loop spurs of no area. The first fin's base corner C sits 5 nm
+    # off the wall edge, within the 10 nm uncertainty; the second's is exactly on it.
+    # Volume 500 + 18 + 18 mm^3.
+    s = Step("Original slab 10x10x5 mm with two 2x3x3 fins flush with one wall; the slab top runs out and back along the wall edge at both fins")
+    points = [(0, 0, 0), (0, 10, 0), (-5e-6, 7, 0), (-2, 7, 0), (-10, 7, 0), (-10, 3, 0), (-2, 3, 0), (0, 3, 0),
+              (-10, 0, 0), (-10, 10, 0), (-2, 10, 0), (-2, 0, 0),
+              (0, 7, 3), (0, 10, 3), (-2, 10, 3), (-2, 7, 3),
+              (0, 0, 3), (0, 3, 3), (-2, 3, 3), (-2, 0, 3),
+              (0, 0, -5), (0, 10, -5), (-10, 10, -5), (-10, 0, -5)]
+    faces = polyhedron(s, points, [
+        ((7, 0, 1, 2, 3, 4, 5, 6), (0, 0, 1), (1, 0, 0)),  # slab top between the fins, with both spurs
+        ((3, 10, 9, 4), (0, 0, 1), (1, 0, 0)),  # slab top beside the first fin
+        ((6, 5, 8, 11), (0, 0, 1), (1, 0, 0)),  # slab top beside the second fin
+        ((20, 21, 1, 0), (1, 0, 0), (0, 1, 0)),  # wall x = 0: its top edge A-B spans both fins
+        ((2, 1, 13, 12), (1, 0, 0), (0, 1, 0)),  # first fin front, on the base edge B-C
+        ((0, 7, 17, 16), (1, 0, 0), (0, 1, 0)),  # second fin front, on the base edge A-C''
+        ((20, 23, 22, 21), (0, 0, -1), (0, 1, 0)),  # slab bottom
+        ((8, 5, 4, 9, 22, 23), (-1, 0, 0), (0, 0, 1)),  # wall x = -10
+        ((0, 11, 8, 23, 20), (0, -1, 0), (1, 0, 0)),  # wall y = 0
+        ((21, 22, 9, 10, 1), (0, 1, 0), (0, 0, 1)),  # wall y = 10
+        ((3, 15, 14, 10), (-1, 0, 0), (0, 0, 1)),  # first fin back
+        ((2, 12, 15, 3), (0, -1, 0), (1, 0, 0)),  # first fin side y = 7
+        ((1, 10, 14, 13), (0, 1, 0), (0, 0, 1)),  # first fin side y = 10
+        ((12, 13, 14, 15), (0, 0, 1), (1, 0, 0)),  # first fin top
+        ((11, 19, 18, 6), (-1, 0, 0), (0, 0, 1)),  # second fin back
+        ((0, 16, 19, 11), (0, -1, 0), (1, 0, 0)),  # second fin side y = 0
+        ((7, 6, 18, 17), (0, 1, 0), (0, 0, 1)),  # second fin side y = 3
+        ((16, 17, 18, 19), (0, 0, 1), (1, 0, 0)),  # second fin top
+    ])
+    s.write("brep-loop-spurs.step", faces)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,16 @@ Parity work against HOOPS Exchange on the PreForm CAD collection.
   tangent at their common vertex, instead of failing the resolution check. Meshes
   that already passed are unchanged; the NIST FTC 06, FTC 11, CTC 04 (AP242) and,
   at a 0.1 mm chord, CTC 02 parts now mesh within 0.06% of the closed HOOPS meshes.
+- Curved import collapses loop spurs: two consecutive edges of a face loop that run
+  back along each other within the working tolerance (a slab top meeting a fin
+  flush with the slab's wall, a B-spline running back over the arc it continues, two
+  fitted B-splines leaving a vertex together and crossing again) are split where
+  they part, the coincident halves merged as sliver-face edges are, and the
+  out-and-back run dropped, counted in the new `Adaptations::collapsed_spurs`;
+  strict import keeps the loop. Tangent cusps, corners of bodies whose edges are a
+  few tolerances long and three-edge sliver faces are untouched. Two Open CASCADE solids
+  of the PreForm collection rejected as tangent edges at a vertex now mesh; the
+  third goes on to a pinched face whose lobe is three tolerances wide.
 - Curved import heals three face loop defects. A `FACE_OUTER_BOUND` written on a
   clockwise hole loop, beside one counterclockwise loop that encloses the others, now
   bounds a hole: this is counted in the new `Adaptations::relabelled_outer_bounds`,

@@ -206,6 +206,32 @@ Each loop is classified by its winding in the periodic surface axes.
   removed before planning; every use and entity link of the second edge is retargeted
   onto the first (an analytic edge survives a B-spline), so neighbours share one edge
   and the shell stays closed. The removal is reported as `collapsed_faces`.
+* **Loop spurs.** Two consecutive edges of a loop whose curves run back along each
+  other within the working tolerance from their shared vertex enclose no area
+  between them, and trimming would reject the loop as
+  [tangent edges at a vertex](#uv-loop-failures). Exporters write them beside flush
+  features: a slab top meeting a fin that stands flush on the slab's wall, where the
+  wall's top edge spans the whole wall and the fin's base edge only its part, so the
+  slab top's loop runs out along the wall edge and back along the fin's; or a
+  B-spline that continues the arc it was fitted to and first runs back over it; or
+  two fitted B-splines leaving a vertex together within a micrometre and crossing
+  tens of micrometres out. Where the curves part, the edges are split: at the vertex
+  of one edge that lies on the other's curve (the vertex is reused), or at the point
+  where the curves cross again, at an angle, beyond the tolerance box around the
+  shared vertex (a vertex is inserted there). The coincident halves beside the
+  vertex are merged as sliver-face edges are, and the loop's out-and-back run is
+  dropped, so the neighbouring faces share the surviving half. A tangent cusp (an
+  arc and its tangent line, which part only quadratically) and the fit noise along
+  it are not spurs, however long they stay within the tolerance; nor is a lobe wider
+  than a tenth of its run or shorter than four tolerances (a corner of a body whose
+  edges are a few tolerances long lies within the band whatever its angle, and is
+  left as written), nor a run whose loop would keep fewer than three uses (a sliver
+  face of three edges, which meshes as the thin face it is), nor one whose two edges
+  no other loop uses (free edges of an open shell, whose merged half no loop would
+  keep). Spurs are measured
+  at the working tolerance after planning (off-surface edges widen it), and the
+  faces are planned again after healing. The count is `collapsed_spurs`; strict
+  import keeps the loop.
 * **Edge splits.** When no aligned vertex pair exists (for example two closed circles
   whose vertices sit at different angles), the loop edge that the isoparametric line
   through a vertex of the other loop crosses is split there. Both halves keep the
@@ -249,10 +275,12 @@ Each loop is classified by its winding in the periodic surface axes.
   ([tolerance policy](#tolerance-policy)).
 
 `ImportedSolid::adaptations()` counts inferred and relabelled outer bounds, inserted
-seams (annulus and pole seams), split edges, re-charted spheres, collapsed edges and
-the tolerance adaptations below. All are representation choices, not repairs: no
-coordinate, curve or surface is modified and no topology is merged; the only inserted
-vertices are split points and poles that no `VERTEX_LOOP` names.
+seams (annulus and pole seams), split edges, re-charted spheres, collapsed edges,
+faces and spurs and the tolerance adaptations below. All are representation choices,
+not repairs: no coordinate, curve or surface is modified and no topology is merged
+beyond the coincident edges of sliver faces and loop spurs; the only inserted
+vertices are split points (a spur's second crossing among them) and poles that no
+`VERTEX_LOOP` names.
 
 ## Tolerance policy
 
@@ -349,7 +377,7 @@ mesh boundary`), the entities involved and a cause class in parentheses:
 | Class | Located at | Meaning |
 | --- | --- | --- |
 | `self-touching loop` | the two edges and the vertex | the loop passes through that vertex twice and touches itself there |
-| `tangent edges at a vertex` | the two edges and their shared vertex | adjacent edges cross or touch again beyond the model tolerance in trimming, or at floating-point resolution at the mesh boundary (a cusp, or an edge running back over the previous one) |
+| `tangent edges at a vertex` | the two edges and their shared vertex | adjacent edges cross or touch again beyond the model tolerance in trimming, or at floating-point resolution at the mesh boundary (a cusp, or an edge running back over the previous one; a run that encloses no area within the working tolerance is collapsed as a [loop spur](#face-charts) unless the import is strict) |
 | `crossing trims` | the two edges | edges of one loop cross or touch in the chart |
 | `intersecting loops` | the two edges, or the hole | loops cross, touch or nest |
 | `self-intersecting edge` | the edge | one edge's image doubles back or crosses itself (beyond the model tolerance in trimming, at floating-point resolution at the mesh boundary) |
