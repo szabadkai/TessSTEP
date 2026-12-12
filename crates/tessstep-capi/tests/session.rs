@@ -839,6 +839,65 @@ fn c_abi_session_keeps_the_last_failure_message() {
     }
 }
 
+/// Milestone 23.2: the per-face polygon budgets follow the shared fields. The plate's
+/// bottom face bridges 25 holes; lowered fields bind its per-face budgets, and each
+/// failure names the per-face budget and the value derived for it.
+#[test]
+fn c_abi_per_face_budgets_follow_the_shared_fields() {
+    // SAFETY: live handles, complete records, balanced releases.
+    unsafe {
+        let doc = parse(include_str!(
+            "../../../corpus/geometry/brep-perforated-plate.step"
+        ));
+        let fine = TsImportOptions {
+            chord_m: 1e-5,
+            ..options()
+        };
+        for (options, expected) in [
+            (fine, None),
+            (
+                TsImportOptions {
+                    max_vertices: 300,
+                    ..fine
+                },
+                Some("budget planar.max_vertices 300 exhausted"),
+            ),
+            (
+                TsImportOptions {
+                    max_tessellation_work: 40_000,
+                    ..fine
+                },
+                Some("budget planar.max_work 40000 exhausted"),
+            ),
+        ] {
+            let mut session = ptr::null_mut();
+            assert_eq!(ts_import_session_create(doc, &options, &mut session), TS_OK);
+            let (status, mesh, _, error) = solid(|out, info, error| {
+                ts_import_session_import_solid(session, 1000, 0.001, 1., out, info, error)
+            });
+            match expected {
+                None => {
+                    assert_eq!(status, TS_OK);
+                    // Inscribed rims leave at most the chord times their perimeters,
+                    // through the 2 mm plate.
+                    let exact = (3200. - 200. * std::f64::consts::PI) * 1e-9;
+                    let (volume, components) = mesh.unwrap();
+                    let bound = 25. * std::f64::consts::TAU * 2e-3 * 1e-5 * 2e-3;
+                    assert!(volume > exact && volume - exact < bound, "{volume}");
+                    assert_eq!(components, 1);
+                }
+                Some(budget) => {
+                    assert_eq!((status, error.stage), (TS_RESOURCE_LIMIT, 4));
+                    let (_, text, _) = message(session, 1024);
+                    assert!(text.contains(budget), "{text}");
+                }
+            }
+            ts_import_session_release(session);
+        }
+        ts_document_release(doc);
+    }
+}
+
 #[test]
 fn c_abi_session_imports_presentations_and_surface_models() {
     // SAFETY: live handles, complete records, balanced releases.

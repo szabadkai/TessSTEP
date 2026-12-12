@@ -231,6 +231,12 @@
       "limitations": "struct_size names a published revision (ABI 1.0 publishes revision 1, 168 bytes; 1.x may append); strict, repair and surface-model flags, decode, tessellation, assembly, session and presentation budgets, model and tessellation tolerances, sewing and deviation factors; document sizing as the Rust for_document rules; unknown and draft sizes rejected without writing"
     },
     {
+      "feature": "C/C++ per-face budgets follow the shared fields",
+      "status": "implemented",
+      "test": "c_abi_per_face_budgets_follow_the_shared_fields",
+      "limitations": "planar polygon and trim work and assembled-mesh validation work follow max_tessellation_work, per-face vertices and triangles max_vertices and max_triangles: the defaults at or below each field's default (capped by it), the defaults' fraction of it above, counts up to 1,000,000 vertices and 2,000,000 triangles a face; sampling budgets keep the defaults capped by max_evaluations; failures name the per-face budget and its derived value"
+    },
+    {
       "feature": "C/C++ single-root solid import",
       "status": "implemented",
       "test": "c_abi_solid_import_reports_curved_adaptations_units_and_cavities",

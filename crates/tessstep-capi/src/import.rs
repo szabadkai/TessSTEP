@@ -268,11 +268,13 @@ unsafe fn tessellate_import(
         };
         // Independent stage budgets. Zero means zero throughout; limits also cap
         // the inherited defaults, so raising this field cannot lift hard ceilings.
+        // Per-face vertex and triangle budgets follow the mesh limits as in
+        // `ts_import_options` (`per_face`).
+        let defaults = TessellationOptions::default();
         opts.sampling.max_evaluations = work;
         opts.sampling.max_samples = opts.sampling.max_samples.min(work);
+        opts.planar = crate::options::per_face_planar(defaults, work, vertices, triangles);
         opts.planar.max_work = work;
-        opts.planar.max_vertices = opts.planar.max_vertices.min(vertices);
-        opts.planar.max_triangles = opts.planar.max_triangles.min(triangles);
         opts.planar.trim.max_work = work;
         opts.planar.trim.max_samples = opts.planar.trim.max_samples.min(work);
         opts.planar.trim.uv_tolerance = o.uv_tolerance;

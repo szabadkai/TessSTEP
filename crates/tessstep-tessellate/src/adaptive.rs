@@ -498,8 +498,8 @@ fn run(
 ) -> Result<Mesh, TessellationError> {
     if options.max_rounds > 48
         || options.max_boundary_passes > 24
-        || options.planar.max_vertices > 1_000_000
-        || options.planar.max_triangles > 2_000_000
+        || options.planar.max_vertices > PlanarOptions::MAX_VERTICES
+        || options.planar.max_triangles > PlanarOptions::MAX_TRIANGLES
     {
         return Err(error(Failure::InvalidOptions));
     }

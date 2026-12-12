@@ -366,6 +366,17 @@ pub unsafe extern "C" fn ts_document_import_assembly_with_options(
     })
 }
 
+/// The appearance's work scans the face labels of every asset with face colours, so
+/// above the default triangle limit it grows in proportion to the limit, as the
+/// per-face budgets do (Milestone 23.2); at or below it the default applies.
+pub(crate) fn style_options(options: &AssemblyImportOptions) -> StyleOptions {
+    let mut style = StyleOptions::default();
+    let defaults = AssemblyImportOptions::default().mesh;
+    let factor = options.mesh.max_triangles.max(defaults.max_triangles) as u128;
+    let scaled = style.appearance.max_work as u128 * factor / defaults.max_triangles as u128;
+    style.appearance.max_work = usize::try_from(scaled).unwrap_or(usize::MAX);
+    style
+}
 /// Import an assembly and its appearance through a session and copy them into C
 /// records; the session's import options apply to both.
 pub(crate) fn import(
@@ -374,7 +385,7 @@ pub(crate) fn import(
     options: AssemblyImportOptions,
 ) -> Result<TsAssembly, tessstep_import::Error> {
     let imported = session.import_assembly(options)?;
-    let styles = session.import_appearance(&imported.assembly, StyleOptions::default())?;
+    let styles = session.import_appearance(&imported.assembly, style_options(&options))?;
     let assembly = &imported.assembly;
     let scene = Arc::new(TsScene::imported(assembly.scene().clone()));
     let appearance = Arc::new(TsAppearance::imported(

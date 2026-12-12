@@ -144,6 +144,8 @@ BREP_EXPECTED = {
     # A plate face whose first hole no face corner can see past two L-shaped holes
     # listed after it: the triangulator bridges the enclosing holes first.
     "brep-enclosed-hole.step": (("accepted",) * 3, (1,), (140e-9, math.inf)),
+    # A plate whose two faces each bridge a 5 x 5 grid of round holes (Milestone 23.2).
+    "brep-perforated-plate.step": (("accepted",) * 3, (0, 25, 0, 0, 0), ((3200 - 200 * math.pi) * 1e-9, 0.002)),
 
     # Topology repair fixtures (corpus/geometry/repair_fixtures.py): strict import
     # rejects each defect; REPAIR_EXPECTED checks the opt-in repair of the same files.

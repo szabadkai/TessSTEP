@@ -14,6 +14,21 @@ sewing and orientation repair), lost 26 bodies before the changes below and lose
 fillet along generators that are no edges, and a horn torus); the survey's default
 import meshes 617 of its roots instead of 545.
 
+- Per-face planar budgets follow the requested mesh (Milestone 23.2). Planar
+  triangulation bridges holes through grids of polygon positions and of loop segments
+  instead of comparing every hole vertex with every polygon position and testing each
+  candidate against every segment; it chooses exactly the bridges it chose before, so
+  faces that meshed keep their triangles, and 1,600 holes bridge in 1.3M work units.
+  The C import options now derive the per-face polygon and trimming budgets, the
+  assembled mesh's validation work and the assembly appearance's work from the shared
+  fields: unchanged at or below the defaults, and the defaults' fraction of a raised
+  field above them (per-face vertices and triangles up to 1,000,000 and 2,000,000).
+  The faceted and edge-based planar entry points size their per-face vertex and
+  triangle budgets the same way. Under PreForm's settings the NIST CTC 02, FTC 09 and
+  STC 09 plates, which lost their only body to `planar.max_work`, now mesh, as do the
+  external corpus roots lost to `planar.max_work` and `planar.max_vertices` that need
+  fewer than a million vertices a face. Fixture: `brep-perforated-plate.step`.
+
 - Curved import takes `ImportOptions::deviation_floor`, a distance the accepted edge
   and vertex deviation never falls below whatever the factor makes of the model
   tolerance; a factor of 1 and strict import still accept none. The C API sets it

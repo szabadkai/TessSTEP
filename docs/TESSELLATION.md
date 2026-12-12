@@ -126,10 +126,33 @@ inside that sight triangle at the smallest angle to the ray) is visible from it,
 the whole triangle lies at or left of that vertex, where no unbridged hole reaches.
 Faces whose holes bridge in face order keep that order and their triangles; the
 reordering only ever runs on a face that failed with `unresolved triangulation`.
-Candidates are tested for visibility in that order, in batches of the 32 shortest
-untested ones, so the search ends at the first visible bridge; it used to test every
-candidate shorter than the best so far in index order, each test linear in the
-boundary size. Ear tests visit only the polygon positions a uniform grid (about one
+Candidates are tested for visibility in that order, so the search ends at the first
+visible bridge. Since Milestone 23.2 three grids over the boundary's bounding box
+find them without comparing every hole vertex with every polygon position or
+scanning every segment. Polygon positions are kept in a grid sized for about one per
+cell, rebuilt each time the polygon doubles; the polygon itself is a linked list
+whose positions carry increasing labels, so splicing a hole costs its own length and
+labels compare as polygon indices do. Hole vertices are grouped by grid cell, each
+group searches rings of cells around its own in order of a lower bound on their
+distance, and a candidate is tested only once no unsearched cell could hold a shorter
+one, so candidates are tested in exactly the order of the exhaustive sort. Loop
+segments and bridges are listed in every cell within a reach of them (four times the
+predicate tolerance, plus 1e-9 of the boundary extent for the rounding of the cover):
+a blocking test only evaluates the segments listed along the candidate, and the
+midpoint's even/odd test only those listed in its row, which holds every segment the
+horizontal line crosses or that lies near the point. The grids only choose which
+candidates and segments are evaluated, never a predicate. In the unit tests, an
+exhaustive search chooses the same bridges on 60 generated faces (jittered holes of 3
+to 9 corners, an L whose reflex corner hides holes, square holes whose bridges tie
+exactly), and over the 2,070 external corpus inputs under PreForm's settings every
+multi-loop face the exhaustive search could finish chose the same bridges. 1,600
+octagonal holes (12,804 vertices) bridge in 1.3M work units, where ranking the
+candidates once would take 10^9 comparisons, and an annulus of 4,096 positions on
+each circle in 2.9M, against 16.8M per ranking pass before; the three NIST plates that
+lost their only body to the 10M `planar.max_work` now mesh within it. The previous
+search ranked every pair again for each batch of 32 candidates and tested each
+against every segment; before that it tested every candidate shorter than the best
+so far in index order. Ear tests visit only the polygon positions a uniform grid (about one
 position per cell) places within the ear's triangle widened by the predicate
 tolerance (each corner by `eps / sin(angle / 2)`), and scan the whole polygon only
 for corners sharper than about 2e-6 rad. Both searches return what the full scans
@@ -162,10 +185,11 @@ entry points below return owned `tessstep-mesh::Mesh` assets instead. Public C/C
 mesh import/views use explicit C scalar buffers and ownership contracts, with installed
 consumer tests; these borrowed Rust records never cross the ABI.
 
-`PlanarOptions` bounds vertices (at most one million), triangles (at most two million)
-and work. Trim reconstruction has its own options/budgets; polygon validation and
-triangulation each receive `max_work`. Intersection/containment comparisons, bridge
-searches, ear tests, grid cells, ring copying and mesh checks charge logical work.
+`PlanarOptions` bounds vertices (at most `PlanarOptions::MAX_VERTICES`, one million),
+triangles (at most `MAX_TRIANGLES`, two million) and work. Trim reconstruction has its
+own options/budgets; polygon validation and triangulation each receive `max_work`.
+Intersection/containment comparisons, grid builds and cells searched, candidate
+distances, segment tests, splices, ear tests and mesh checks charge logical work.
 Worst-case work is still cubic (every bridge candidate invisible, every ear widened
 over the whole grid); budgets are not exact wall-time or RSS caps. No partial mesh is
 returned.
@@ -425,7 +449,7 @@ boundary passes that run out (`UnresolvedTolerance`) name `max_rounds` or
 | `sampling.max_samples` / `sampling.max_evaluations` | 1,000,000 / 10,000,000 | edge samples and evaluations per pass |
 | `planar.max_vertices` / `planar.max_triangles` | 100,000 / 200,000 | vertices and triangles per face (boundary mapping allows twice the vertices) |
 | `planar.max_work` | 10,000,000 | polygon validation, and separately bridges and ear clipping, per face and pass |
-| `planar.trim.max_work` / `planar.trim.max_samples` | 5,000,000 / 100,000 | trim reconstruction per face and pass |
+| `planar.trim.max_work` / `planar.trim.max_samples` | 5,000,000 / 1,000,000 | trim reconstruction per face and pass |
 | `mesh.max_vertices` / `mesh.max_triangles` / `mesh.max_work` | 1,000,000 / 2,000,000 / 50,000,000 | the assembled mesh |
 
 Trim reconstruction reports one `Limit` for its two budgets; on that failure path a
@@ -441,3 +465,38 @@ units, where it needed 10–15M evaluations before the reuse. The roots that sti
 out are `bug24593_281946.stp` #30 and `bug26889_export.step` #34 (`max_work`; the
 latter then needs more than the 100,000 vertices of one face) and
 `bug24024_slow_import.stp` #76237 (`planar.max_work`).
+
+### Per-face budgets of the C import options (Milestone 23.2)
+
+`TessellationOptions` keeps every budget explicit, and Rust callers set the per-face
+ones directly. The C `ts_import_options` record carries only the shared fields
+(`max_tessellation_work`, `max_evaluations`, `max_vertices`, `max_triangles`); until
+Milestone 23.2 it capped the per-face defaults by them, so raising the shared fields
+never lifted a per-face budget, and under PreForm's settings (12.5 µm chord, 30°,
+4e9 work units, 1e9 evaluations, 5e7 vertices, 1e8 triangles) whole bodies were lost
+to `planar.max_work` and `planar.max_vertices`: 3 NIST plates and 18 roots in 8
+external corpus files. Each per-face budget now follows its shared field: at or below
+the field's default it is its default capped by the field, as before, and above it the
+defaults' fraction of the field, up to its ceiling.
+
+| Budget | Follows | Fraction above the default | Ceiling | Under PreForm's settings |
+| --- | --- | ---: | ---: | ---: |
+| `planar.max_work` | `max_tessellation_work` | 1/5 | — | 800,000,000 |
+| `planar.trim.max_work` | `max_tessellation_work` | 1/10 | — | 400,000,000 |
+| `mesh.max_work` | `max_tessellation_work` | 1 | — | 4,000,000,000 |
+| `planar.max_vertices` | `max_vertices` | 1/10 | 1,000,000 | 1,000,000 |
+| `planar.max_triangles` | `max_triangles` | 1/10 | 2,000,000 | 2,000,000 |
+
+The sampling budgets and `planar.trim.max_samples` keep their defaults capped by
+`max_evaluations`. Every failure still names the budget and the value derived for it,
+for example `budget planar.max_work 40000 exhausted` for a
+`max_tessellation_work` of 40,000 (`c_abi_per_face_budgets_follow_the_shared_fields`,
+on the authored `brep-perforated-plate.step`). The work failures were bridge costs
+(above); the vertex failures are inherent to the requested mesh. A plane of
+`bug24024_slow_import.stp` has 2,232 round holes of 64 samples each at 12.5 µm,
+142,852 boundary vertices; the other faces that ran out were tori, spheres and
+B-spline faces of bodies metres across (`as1_motor.step`, `trj3_s1-ac-214.stp`),
+which need 100,000 to more than a million vertices each at that chord, and one
+B-spline face of a 47 cm³ part (`bug26889_export.step`, 204,566 triangles). Meshing
+them is slow: such faces refine at about 50,000 vertices a second, and a face that
+needs more than the million-vertex ceiling fails only after reaching it.

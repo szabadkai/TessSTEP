@@ -5,7 +5,7 @@
 use crate::{TS_IMPORT_STRICT, TS_INVALID_ARGUMENT, TS_OK, TsDocument, boundary};
 use std::ptr;
 use tessstep_import::{
-    AssemblyImportOptions, ImportOptions, PresentationLimits, RepairOptions,
+    AssemblyImportOptions, ImportOptions, PlanarOptions, PresentationLimits, RepairOptions,
     RepresentationPreference, SessionBudgets, TessellationOptions, TessellationTolerance,
 };
 use tessstep_math::{Angle, Length, ModelTolerance};
@@ -141,25 +141,25 @@ impl TsImportOptions {
             count(self.max_evaluations)?,
         );
         let (vertices, triangles) = (count(self.max_vertices)?, count(self.max_triangles)?);
-        // The shared solid budgets and mesh limits are explicit; per-face polygon,
-        // trimming and sampling budgets keep their defaults, capped by them, so
-        // lowering a field always binds and zero means zero.
+        // The shared solid budgets and mesh limits are explicit. Per-face polygon and
+        // trimming budgets follow them (`per_face`): their defaults, capped by them up
+        // to the shared defaults, and in proportion above. Sampling budgets keep their
+        // defaults, capped by them. Lowering a field always binds; zero means zero.
+        let defaults = TessellationOptions::default();
         let mut t = TessellationOptions {
             max_work: work,
             max_evaluations: evaluations,
-            ..TessellationOptions::default()
+            ..defaults
         };
         t.sampling.max_evaluations = t.sampling.max_evaluations.min(evaluations);
         t.sampling.max_samples = t.sampling.max_samples.min(evaluations);
-        t.planar.max_work = t.planar.max_work.min(work);
-        t.planar.max_vertices = t.planar.max_vertices.min(vertices);
-        t.planar.max_triangles = t.planar.max_triangles.min(triangles);
-        t.planar.trim.max_work = t.planar.trim.max_work.min(work);
+        t.planar = per_face_planar(defaults, work, vertices, triangles);
         t.planar.trim.max_samples = t.planar.trim.max_samples.min(evaluations);
+        // Assembled-mesh validation follows the shared work as the per-face budgets do.
         t.mesh = tessstep_mesh::Limits {
             max_vertices: vertices,
             max_triangles: triangles,
-            max_work: t.mesh.max_work.min(work),
+            max_work: per_face(defaults.mesh.max_work, work, defaults.max_work, usize::MAX),
         };
         Some(Options {
             import,
@@ -183,6 +183,52 @@ impl TsImportOptions {
             max_depth: count(self.max_assembly_depth)?,
         })
     }
+}
+/// A per-face budget that follows the shared `field` it belongs to: its `default`,
+/// capped by the field while the field is at most the field's own default, and in
+/// the defaults' proportion to the field above that, up to `ceiling`. Raising a
+/// shared field by some factor raises the per-face budget by the same factor.
+pub(crate) fn per_face(
+    default: usize,
+    field: usize,
+    field_default: usize,
+    ceiling: usize,
+) -> usize {
+    if field <= field_default {
+        return default.min(field);
+    }
+    let scaled = default as u128 * field as u128 / field_default.max(1) as u128;
+    usize::try_from(scaled).unwrap_or(usize::MAX).min(ceiling)
+}
+/// The per-face polygon and trimming budgets for the shared tessellation `work` and
+/// the mesh limits: at the defaults `PlanarOptions::default()` (a fifth of the work
+/// for polygons, a tenth for trimming, a tenth of the mesh vertices and triangles),
+/// and those fractions of larger fields, the counts up to their ceilings.
+pub(crate) fn per_face_planar(
+    defaults: TessellationOptions,
+    work: usize,
+    vertices: usize,
+    triangles: usize,
+) -> PlanarOptions {
+    let (planar, mesh) = (defaults.planar, defaults.mesh);
+    let mut sized = PlanarOptions {
+        max_work: per_face(planar.max_work, work, defaults.max_work, usize::MAX),
+        max_vertices: per_face(
+            planar.max_vertices,
+            vertices,
+            mesh.max_vertices,
+            PlanarOptions::MAX_VERTICES,
+        ),
+        max_triangles: per_face(
+            planar.max_triangles,
+            triangles,
+            mesh.max_triangles,
+            PlanarOptions::MAX_TRIANGLES,
+        ),
+        ..planar
+    };
+    sized.trim.max_work = per_face(planar.trim.max_work, work, defaults.max_work, usize::MAX);
+    sized
 }
 impl Options {
     /// Assembly import: `model_distance_m` floors each root's context uncertainty,
@@ -412,5 +458,93 @@ mod tests {
         };
         let o = strict.options().unwrap();
         assert!(o.import.strict && !o.import.repair.is_enabled());
+    }
+
+    /// Per-face budgets follow the shared fields: the defaults at the defaults, capped
+    /// by lower fields, and in proportion to higher ones up to their ceilings.
+    #[test]
+    fn per_face_budgets_follow_the_shared_fields() {
+        let budgets = |o: TsImportOptions| {
+            let t = o.options().unwrap().tessellation;
+            let p = t.planar;
+            [
+                p.max_work,
+                p.trim.max_work,
+                p.max_vertices,
+                p.max_triangles,
+                t.mesh.max_work,
+                p.trim.max_samples,
+                t.sampling.max_samples,
+                t.sampling.max_evaluations,
+            ]
+        };
+        let defaults = TsImportOptions::default();
+        assert_eq!(
+            budgets(defaults),
+            [
+                10_000_000, 5_000_000, 100_000, 200_000, 50_000_000, 1_000_000, 1_000_000,
+                10_000_000
+            ]
+        );
+        // PreForm's raised budgets: 80 times the work, 50 times the mesh limits.
+        let raised = TsImportOptions {
+            max_tessellation_work: 4_000_000_000,
+            max_evaluations: 1_000_000_000,
+            max_vertices: 50_000_000,
+            max_triangles: 100_000_000,
+            ..defaults
+        };
+        assert_eq!(
+            budgets(raised),
+            [
+                800_000_000,
+                400_000_000,
+                1_000_000,
+                2_000_000,
+                4_000_000_000,
+                1_000_000,
+                1_000_000,
+                10_000_000
+            ]
+        );
+        // Twice the defaults: twice the per-face budgets.
+        let doubled = TsImportOptions {
+            max_tessellation_work: 100_000_000,
+            max_vertices: 2_000_000,
+            max_triangles: 4_000_000,
+            ..defaults
+        };
+        assert_eq!(
+            budgets(doubled)[..5],
+            [20_000_000, 10_000_000, 200_000, 400_000, 100_000_000]
+        );
+        // Lowered fields cap them, and zero means zero.
+        let lowered = TsImportOptions {
+            max_tessellation_work: 2_000_000,
+            max_evaluations: 1_000,
+            max_vertices: 500,
+            max_triangles: 0,
+            ..defaults
+        };
+        assert_eq!(
+            budgets(lowered),
+            [2_000_000, 2_000_000, 500, 0, 2_000_000, 1_000, 1_000, 1_000]
+        );
+        // Fields beyond the address space saturate instead of wrapping.
+        assert_eq!(per_face(10, usize::MAX, 5, usize::MAX), usize::MAX);
+        // The assembly appearance scans face labels: it follows raised triangle limits
+        // and keeps its default below them.
+        let appearance = |o: TsImportOptions| {
+            let assembly = o
+                .options()
+                .unwrap()
+                .assembly(RepresentationPreference::Exact);
+            crate::assembly::style_options(&assembly)
+                .appearance
+                .max_work
+        };
+        assert_eq!(appearance(defaults), 10_000_000);
+        assert_eq!(appearance(raised), 500_000_000);
+        assert_eq!(appearance(lowered), 10_000_000);
     }
 }

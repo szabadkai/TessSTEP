@@ -153,8 +153,9 @@ def cylinder(s, radius, z0, z1, caps=True, seam=False, cap_outer=True):
     return faces
 
 
-def box(s, lo, hi):
-    """Axis-aligned box with outward faces. Returns faces."""
+def box(s, lo, hi, holes=None):
+    """Axis-aligned box with outward faces, the bottom first and the top second.
+    `holes` maps a face index to hole bounds appended to it. Returns faces."""
     corners = {}
     for i in range(8):
         p = tuple(hi[k] if (i >> k) & 1 else lo[k] for k in range(3))
@@ -171,13 +172,14 @@ def box(s, lo, hi):
 
     faces = []
     # Each face: corner indices counterclockwise seen from outside, normal, reference.
-    for ring, normal, ref in [
+    for index, (ring, normal, ref) in enumerate([
         ((0, 2, 3, 1), (0, 0, -1), (0, 1, 0)), ((4, 5, 7, 6), (0, 0, 1), (1, 0, 0)),
         ((0, 1, 5, 4), (0, -1, 0), (1, 0, 0)), ((2, 6, 7, 3), (0, 1, 0), (0, 0, 1)),
         ((0, 4, 6, 2), (-1, 0, 0), (0, 0, 1)), ((1, 3, 7, 5), (1, 0, 0), (0, 1, 0)),
-    ]:
+    ]):
         uses = [edge(ring[i], ring[(i + 1) % 4]) for i in range(4)]
-        faces.append(s.face([s.bound(uses, outer=True)], s.plane(corners[ring[0]][0], normal, ref)))
+        bounds = [s.bound(uses, outer=True)] + (holes or {}).get(index, [])
+        faces.append(s.face(bounds, s.plane(corners[ring[0]][0], normal, ref)))
     return faces
 
 
@@ -1144,6 +1146,29 @@ def fixtures():
         s.face([s.bound([(arc1, True), (inner, False)], outer=True)], s.plane((0, 0, 20), (0, 0, 1))),
     ]
     s.write("brep-crescent-sliver.step", faces, context=context(uncertainty="1.E-3"))
+
+    # Plate 40 x 40 x 2 mm with a 5 x 5 grid of through holes r=2 mm at an 8 mm pitch:
+    # its bottom and top faces each bridge 25 holes into their outer loop. The rims
+    # share two directions, and each wall its bottom rim's placement, to stay within
+    # the record ids.
+    s = Step("Original plate 40 x 40 x 2 mm with 25 through holes r=2 mm")
+    up, east = s.direction((0, 0, 1)), s.direction((1, 0, 0))
+    walls, holes = [], {0: [], 1: []}
+    for i in range(5):
+        for j in range(5):
+            c = (4 + 8 * i, 4 + 8 * j)
+            rims = []
+            for z in (0, 2):
+                axis = s.add(f"AXIS2_PLACEMENT_3D('',#{s.point((c[0], c[1], z))},#{up},#{east})")
+                v = s.vertex((c[0] + 2, c[1], z))
+                rims.append((s.edge(v, v, s.add(f"CIRCLE('',#{axis},2.)")), axis))
+            (low, axis), (high, _) = rims
+            # The wall faces into the hole; the plate faces bound it by the rims.
+            wall = s.add(f"CYLINDRICAL_SURFACE('',#{axis},2.)")
+            walls.append(s.face([s.bound([(low, False)]), s.bound([(high, True)])], wall, same=False))
+            holes[0].append(s.bound([(low, True)]))
+            holes[1].append(s.bound([(high, False)]))
+    s.write("brep-perforated-plate.step", box(s, (0, 0, 0), (40, 40, 2), holes) + walls, context=context())
 
 
 if __name__ == "__main__":

@@ -75,7 +75,7 @@ use tessstep_model::{
     decode::{self, DecodedDocument, EntityView},
 };
 use tessstep_part21::{EntityId, SourceSpan, StepValue, ValueKind};
-pub use tessstep_tessellate::TessellationOptions;
+pub use tessstep_tessellate::{PlanarOptions, TessellationOptions};
 use tessstep_topology::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

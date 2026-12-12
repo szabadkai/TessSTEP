@@ -19,7 +19,10 @@ The planar profile's conformance policy is a separate 16-byte `ts_import_policy`
 record with a flags word (`TS_IMPORT_STRICT`), passed to
 `ts_document_tessellate_planar_with_policy`. It leaves the frozen options layout
 unchanged. Unknown flag bits are rejected, so future opt-in policies can be added
-to the same record.
+to the same record. Their per-face vertex and triangle budgets follow `max_vertices`
+and `max_triangles` as those of [`ts_import_options`](#import-options-discovery-and-solid-import-milestone-2210)
+do (Milestone 23.2: a tenth of a field above its default of 1,000,000 or 2,000,000,
+up to the same ceilings); the faces' work budgets are `max_work` itself, as before.
 
 ## Using the first slice
 
@@ -404,8 +407,17 @@ shares:
   tessellation tolerance (`chord_m`, `normal_angle_rad`);
 - the budgets a solid's faces share (`max_tessellation_work`, `max_evaluations`) and
   the mesh limits (`max_vertices`, `max_triangles`, also used for presentation
-  graphics). Per-face polygon, trimming and sampling budgets keep the library
-  defaults, capped by these fields, so lowering any field binds and zero means zero;
+  graphics). The per-face polygon and trimming budgets and the assembled mesh's
+  validation work follow these fields (Milestone 23.2): at or below a field's
+  default they keep the library defaults capped by it, and above it they grow in
+  the defaults' proportion to it (`planar.max_work` a fifth and `planar.trim.max_work`
+  a tenth of `max_tessellation_work`, `mesh.max_work` all of it, `planar.max_vertices`
+  and `planar.max_triangles` a tenth of `max_vertices` and `max_triangles`, up to
+  their ceilings of 1,000,000 and 2,000,000). The assembly appearance's work, which
+  scans the face labels of every asset with face colours, grows in proportion to
+  `max_triangles` above its default (10,000,000 units at 2,000,000 triangles) and
+  keeps its default below it. Sampling budgets keep the defaults, capped by
+  `max_evaluations`. Lowering any field binds and zero means zero;
 - `sewing_factor` (sewing tolerance as a multiple of the model distance, default 10)
   and `deviation_factor` (the 22.3 tolerance policy, default 16, at least 1: an edge
   farther than the model distance from its face surface, or a vertex from its edge
